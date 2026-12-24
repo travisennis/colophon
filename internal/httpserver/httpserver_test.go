@@ -88,7 +88,7 @@ func TestFollowNavigationToBookDownload(t *testing.T) {
 		t.Fatalf("self href = %q", navLink.Href)
 	}
 	findLink(t, nav.Links, "start", opds.NavigationMediaType)
-	if len(nav.Entries) != 1 {
+	if len(nav.Entries) != 5 {
 		t.Fatalf("navigation entries = %d", len(nav.Entries))
 	}
 	subsection := findContentLink(t, nav.Entries[0].Links, "subsection")
@@ -242,7 +242,7 @@ func TestEmptyDirectoryFeedsAndUnknownIDs(t *testing.T) {
 	if err := xml.Unmarshal(navBody, &nav); err != nil {
 		t.Fatalf("parse navigation feed: %v", err)
 	}
-	if len(nav.Entries) != 1 || !strings.Contains(nav.Entries[0].Content, "0 books") {
+	if len(nav.Entries) != 5 || !strings.Contains(nav.Entries[0].Content, "0 books") {
 		t.Fatalf("navigation entries = %+v", nav.Entries)
 	}
 

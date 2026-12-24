@@ -2,7 +2,7 @@
 
 A metadata-first EPUB library and OPDS server for a directory of books.
 
-**Status — slice 04.** The executable scans top-level EPUBs, preserves EPUB 2 and 3 publication metadata, serves OPDS navigation and acquisition feeds, and downloads verified original EPUB bytes. A private per-root SQLite cache now stores normalized metadata and source fingerprints so a restart with unchanged files opens zero EPUB contents. The server picks up changes in the background. Search, cover delivery and the web catalog are planned. Follow the [implementation slices](docs/implementation.md) for progress and the [design](docs/design.md) for decisions.
+**Status — slice 05.** The executable scans top-level EPUBs, preserves EPUB 2 and 3 publication metadata, serves OPDS navigation and acquisition feeds, and downloads verified original EPUB bytes. A private per-root SQLite cache now stores normalized metadata and source fingerprints so a restart with unchanged files opens zero EPUB contents. The server picks up changes in the background. Cover delivery and the web catalog are planned. Follow the [implementation slices](docs/implementation.md) for progress and the [design](docs/design.md) for decisions.
 
 ## Run from source
 
@@ -20,6 +20,20 @@ CGO_ENABLED=0 go build -o colophon .
 Open the [OPDS catalog](http://127.0.0.1:8766/opds) or run `curl -fsS http://127.0.0.1:8766/opds` in another terminal. The navigation feed links to the acquisition feed at `/opds/books`, whose entries link to original EPUB downloads at `/books/{id}/download`. The [health check](http://127.0.0.1:8766/healthz) stays available for scripts. Stop with Ctrl-C. To install on this machine, run `CGO_ENABLED=0 go install .` with your Go bin directory on PATH.
 
 Flags: `-listen` selects the listen address (default `127.0.0.1:8766`), `-cache-dir` selects the base directory for private per-root caches, `-reset-cache` removes the cache for the given library directory and exits, `-check` runs offline diagnostics and `-json` formats `-check` as JSON. `-json` requires `-check`; `-reset-cache` cannot be combined with `-check`. Unknown keys and a cache path inside the library are rejected.
+
+## Browse and search
+
+Point an OPDS reader at `/opds`. Choose All Books, Recently Added, Authors, Series or Subjects. Recent additions use the first time Colophon indexed each edition. Within a series, numeric positions sort first, including fractions, followed by unnumbered books.
+
+Readers can discover search through `/opds/search.xml`. To try a search directly, run
+
+```sh
+curl -fsSG --data-urlencode 'q=Café & Thé' http://127.0.0.1:8766/opds/search
+```
+
+Search uses a case- and accent-insensitive substring across titles, contributors, series, identifiers, subjects and filenames. The same `q` filter works on book lists and group directories. Directory counts reflect the filter. Follow the returned group links to see matching books.
+
+Pages start at 1 and contain 30 entries by default. Use `limit` from 1 to 100 and follow the feed's `next` links to preserve the query. Book lists accept `sort=title` or `sort=recent`. An individual series also accepts `sort=position`. A refresh can change page boundaries between requests. Readers can send a feed's ETag back in `If-None-Match` to check for changes.
 
 ## Live updates
 
@@ -77,11 +91,11 @@ Acquisition entries emit bibliographic date as Dublin Core `dcterms:issued` at i
 
 `-check` inspects every regular, non-hidden top-level `.epub` file (skipping symlinks, directories, dotfiles and other extensions) without opening a server or using the cache. It prints a line per problem file with `warning:` for a usable book with recoverable issues or `error:` for a fatal archive/package failure, followed by totals. `-check -json` writes the same report to standard output as JSON with per-file `status`, `fatal`, `error` and `warnings` fields plus `totals` (`files`, `books`, `warnings`, `errors` and, when present, `unavailable`). Neither output contains the absolute library path.
 
-Normalized, case-folded, accent-insensitive search inputs over titles, people, series, identifiers, subjects and filename are prepared per edition and cached in normalized tables; there is no search endpoint yet. Search indexes both raw and compact identifier forms (for example ISBN with and without hyphens).
+Normalized, case-folded, accent-insensitive search inputs over titles, people, series, identifiers, subjects and filename are prepared per edition and cached in normalized tables. Search indexes both raw and compact identifier forms (for example ISBN with and without hyphens).
 
 A broken sibling produces a warning and is skipped without affecting valid books. Downloads reopen the file through the library root and verify that it is still the same regular file with the same size, modification time and change time (falling back to a streaming SHA-256 check where change time is unavailable or falls on a whole second). Missing files, symlinks and detected changes return 503 before conditional, HEAD, range and ordinary downloads. This check depends on filesystem timestamp precision. It cannot prevent edits during an active transfer. A changed, unreadable file keeps its cached metadata marked stale rather than serving changed bytes under old metadata.
 
-Cover delivery and search endpoints arrive in later slices. Date parsing accepts ISO-style year, year-month, year-month-day and RFC 3339 timestamps; unrecognized values are preserved with a warning. Markup in descriptions is reduced to plain text, and accent folding covers common Latin characters and ligatures.
+Date parsing accepts ISO-style year, year-month, year-month-day and RFC 3339 timestamps; unrecognized values are preserved with a warning. Markup in descriptions is reduced to plain text, and accent folding covers common Latin characters and ligatures.
 
 ## Install on a Linux server
 

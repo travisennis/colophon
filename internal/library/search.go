@@ -6,8 +6,7 @@ import (
 )
 
 // SearchInputs holds normalized, case-folded, accent-insensitive values for
-// one edition. No search endpoint consumes these yet; they are the stable
-// inputs later slices will query.
+// one edition, shared by catalog search and filtering.
 type SearchInputs struct {
 	Titles      []string
 	People      []string

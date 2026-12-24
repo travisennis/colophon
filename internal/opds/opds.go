@@ -24,7 +24,6 @@ const (
 	SubsectionRelation = "subsection"
 
 	navigationPath = "/opds"
-	booksPath      = "/opds/books"
 	feedAuthorName = "Colophon"
 )
 
@@ -75,55 +74,6 @@ type entryXML struct {
 	Content *textXML `xml:"content,omitempty"`
 
 	Links []linkXML `xml:"link"`
-}
-
-// Navigation renders the root OPDS navigation feed. updated is the persisted
-// committed catalog change time for the generation being served.
-func Navigation(books []library.Publication, updated time.Time) ([]byte, error) {
-	count := len(books)
-	feed := feedXML{
-		ID:      "urn:colophon:feed:root",
-		Title:   "Colophon",
-		Updated: formatTime(updated),
-		Author:  authorXML{Name: feedAuthorName},
-		Links: []linkXML{
-			{Rel: "self", Href: navigationPath, Type: NavigationMediaType},
-			{Rel: "start", Href: navigationPath, Type: NavigationMediaType},
-		},
-		Entries: []entryXML{{
-			Title:   "All Books",
-			ID:      "urn:colophon:feed:books",
-			Updated: formatTime(updated),
-			Content: &textXML{Type: "text", Text: formatCount(count)},
-			Links: []linkXML{{
-				Rel:  SubsectionRelation,
-				Href: booksPath,
-				Type: AcquisitionMediaType,
-			}},
-		}},
-	}
-	return marshalFeed(feed)
-}
-
-// Books renders the acquisition feed for all books. updated is the persisted
-// committed catalog change time for the generation being served.
-func Books(books []library.Publication, updated time.Time) ([]byte, error) {
-	entries := make([]entryXML, 0, len(books))
-	for _, book := range books {
-		entries = append(entries, bookEntry(book))
-	}
-	feed := feedXML{
-		ID:      "urn:colophon:feed:books",
-		Title:   "All Books",
-		Updated: formatTime(updated),
-		Author:  authorXML{Name: feedAuthorName},
-		Links: []linkXML{
-			{Rel: "self", Href: booksPath, Type: AcquisitionMediaType},
-			{Rel: "start", Href: navigationPath, Type: NavigationMediaType},
-		},
-		Entries: entries,
-	}
-	return marshalFeed(feed)
 }
 
 func bookEntry(book library.Publication) entryXML {

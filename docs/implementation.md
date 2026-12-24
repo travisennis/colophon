@@ -37,7 +37,7 @@ See [SQLite qualification](sqlite.md) for the build and startup measurements. Re
 
 **Verified** with generated EPUBs, a paused and resumed server process, a detached directory, and a synthetic book in an isolated macOS iCloud Drive folder. See [live updates](../README.md#live-updates) for operations and platform limits.
 
-## [ ] 05 · Browse and search the collection
+## [x] 05 · Browse and search the collection
 
 **Requires 03.** Implement shared typed queries, field normalization, pagination and navigation. Add author, series, subject, recent and search feeds plus OpenSearch. Use identical entry rendering everywhere. Implement conditional GET before expensive rendering. Display active filters and preserve them in page links.
 

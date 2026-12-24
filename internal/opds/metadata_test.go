@@ -9,7 +9,6 @@ import (
 
 	"github.com/travisennis/colophon/internal/epub"
 	"github.com/travisennis/colophon/internal/library"
-	"github.com/travisennis/colophon/internal/opds"
 )
 
 type metadataEntry struct {
@@ -69,7 +68,7 @@ func TestBooksFeedEmitsBibliographicMetadata(t *testing.T) {
 		},
 		Description: "Tom & friends",
 	}
-	data, err := opds.Books([]library.Publication{publication}, time.Time{})
+	data, err := renderBooks([]library.Publication{publication}, time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +182,7 @@ func TestBooksFeedPublishedOnlyForReliableTimestamp(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			data, err := opds.Books([]library.Publication{{
+			data, err := renderBooks([]library.Publication{{
 				ID:              "urn:colophon:edition:date",
 				Title:           "Dated",
 				PublicationDate: tc.date,
@@ -213,7 +212,7 @@ func TestBooksFeedPublishedOnlyForReliableTimestamp(t *testing.T) {
 }
 
 func TestBooksFeedUnknownAuthorFallbackWithContributors(t *testing.T) {
-	data, err := opds.Books([]library.Publication{{
+	data, err := renderBooks([]library.Publication{{
 		ID:           "urn:colophon:edition:anon",
 		Title:        "Anonymous",
 		Contributors: []string{"Mira T."},

@@ -46,7 +46,7 @@ type atomEntry struct {
 
 func TestNavigationFeed(t *testing.T) {
 	books := []library.Publication{{ID: "urn:colophon:edition:abc", Title: "One"}}
-	data, err := opds.Navigation(books, time.Date(2024, 5, 6, 7, 8, 9, 0, time.UTC))
+	data, err := opds.Navigation(len(books), time.Date(2024, 5, 6, 7, 8, 9, 0, time.UTC))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestNavigationFeed(t *testing.T) {
 	}
 	assertLink(t, feed.Links, "self", "/opds", opds.NavigationMediaType)
 	assertLink(t, feed.Links, "start", "/opds", opds.NavigationMediaType)
-	if len(feed.Entries) != 1 {
+	if len(feed.Entries) != 5 {
 		t.Fatalf("entries = %d", len(feed.Entries))
 	}
 	entry := feed.Entries[0]
@@ -86,7 +86,7 @@ func TestBooksFeedEscapesAndLinks(t *testing.T) {
 		Modified: time.Date(2024, 5, 6, 7, 8, 9, 0, time.UTC),
 		Size:     1234,
 	}}
-	data, err := opds.Books(books, time.Date(2024, 5, 6, 7, 8, 9, 0, time.UTC))
+	data, err := renderBooks(books, time.Date(2024, 5, 6, 7, 8, 9, 0, time.UTC))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func TestAcquisitionEntriesHaveContentOrAlternate(t *testing.T) {
 		{ID: "urn:colophon:edition:with-author", Title: "With Author", Creators: []string{"Ada Lovelace"}},
 		{ID: "urn:colophon:edition:no-author", Title: "No Author"},
 	}
-	data, err := opds.Books(books, time.Date(2024, 5, 6, 7, 8, 9, 0, time.UTC))
+	data, err := renderBooks(books, time.Date(2024, 5, 6, 7, 8, 9, 0, time.UTC))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +169,7 @@ func entryHasContentOrAlternate(entry atomEntry) bool {
 }
 
 func TestEmptyBooksFeedIsValid(t *testing.T) {
-	data, err := opds.Books(nil, time.Time{})
+	data, err := renderBooks(nil, time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,4 +194,29 @@ func assertLink(t *testing.T, links []atomLink, rel, href, mediaType string) ato
 	}
 	t.Fatalf("missing link rel=%q href=%q type=%q in %+v", rel, href, mediaType, links)
 	return atomLink{}
+}
+
+func renderBooks(books []library.Publication, updated time.Time) ([]byte, error) {
+	return opds.Feed(library.Page{Query: library.Query{Shelf: library.Books, Page: 1, Limit: library.DefaultLimit}, Books: books, Total: len(books)}, updated)
+}
+
+func TestFilteredGroupPageLinks(t *testing.T) {
+	q := library.Query{Shelf: library.Series, GroupID: "abc", Text: "Café & Tea", Sort: "title", Page: 3, Limit: 2}
+	body, err := opds.Feed(library.Page{Query: q, GroupName: "Special", Total: 9}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var feed atomFeed
+	if err := xml.Unmarshal(body, &feed); err != nil {
+		t.Fatal(err)
+	}
+	for _, part := range []string{q.Text, q.Sort, "Special"} {
+		if !strings.Contains(feed.Title, part) {
+			t.Errorf("missing %q in %q", part, feed.Title)
+		}
+	}
+	assertLink(t, feed.Links, "up", "/opds/series?limit=2&q=Caf%C3%A9+%26+Tea", opds.NavigationMediaType)
+	for rel, page := range map[string]string{"first": "", "previous": "page=2&", "self": "page=3&", "next": "page=4&", "last": "page=5&"} {
+		assertLink(t, feed.Links, rel, "/opds/series/abc?limit=2&"+page+"q=Caf%C3%A9+%26+Tea&sort=title", opds.AcquisitionMediaType)
+	}
 }

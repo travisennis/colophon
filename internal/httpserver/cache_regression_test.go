@@ -241,8 +241,8 @@ type feedFreshness struct {
 func fetchFreshness(t *testing.T, ts *httptest.Server) feedFreshness {
 	t.Helper()
 	nav := fetchNavigation(t, ts)
-	if len(nav.Entries) != 1 {
-		t.Fatalf("navigation entries = %d, want 1", len(nav.Entries))
+	if len(nav.Entries) != 5 {
+		t.Fatalf("navigation entries = %d, want 5", len(nav.Entries))
 	}
 	booksFeed := fetchAcquisition(t, ts)
 	return feedFreshness{root: nav.Updated, all: nav.Entries[0].Updated, books: booksFeed.Updated}

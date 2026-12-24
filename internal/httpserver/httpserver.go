@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/travisennis/colophon/internal/library"
-	"github.com/travisennis/colophon/internal/opds"
 )
 
 // New returns the HTTP handler for one library snapshot.
@@ -37,8 +36,9 @@ func catalogHandler(current func() *library.Library) http.Handler {
 		})
 	}
 	mount("GET /readyz", func(_ *handler, w http.ResponseWriter, r *http.Request) { handleHealth(w, r) })
-	mount("GET /opds", (*handler).handleNavigation)
-	mount("GET /opds/books", (*handler).handleBooks)
+	mount("GET /opds", (*handler).handleCatalog)
+	mount("GET /opds/{shelf}", (*handler).handleCatalog)
+	mount("GET /opds/{shelf}/{id}", (*handler).handleCatalog)
 	mount("GET /books/{id}/download", (*handler).handleDownload)
 	return mux
 }
@@ -50,24 +50,6 @@ type handler struct {
 func handleHealth(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	io.WriteString(w, "ok\n")
-}
-
-func (h *handler) handleNavigation(w http.ResponseWriter, r *http.Request) {
-	body, err := opds.Navigation(h.lib.List(), h.lib.CatalogUpdated())
-	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
-	}
-	writeDocument(w, r, opds.NavigationMediaType, body)
-}
-
-func (h *handler) handleBooks(w http.ResponseWriter, r *http.Request) {
-	body, err := opds.Books(h.lib.List(), h.lib.CatalogUpdated())
-	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
-	}
-	writeDocument(w, r, opds.AcquisitionMediaType, body)
 }
 
 func writeDocument(w http.ResponseWriter, r *http.Request, contentType string, body []byte) {
