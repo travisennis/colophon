@@ -29,11 +29,13 @@ See [SQLite qualification](sqlite.md) for the build and startup measurements. Re
 - **Stable duplicate identity.** Index one book and save its Atom ID and acquisition URL. Add a byte-identical copy whose filename sorts before the original. Both entries must have distinct IDs and working URLs. The original must retain its ID and URL when the copy appears and after it is removed. Removing the original instead must preserve the surviving copy's identity. Reject duplicate public IDs before publishing a generation.
 - **Feed freshness.** Persist the committed catalog change time independently of file modification times. Verify that the root feed, its All Books entry and the acquisition feed advance their serialized Atom `updated` values when adding or removing an older book, deleting the newest book and deleting the last book. An initially empty library gets a real creation time. Unchanged restarts and failed scans keep the previous timestamp. Use a controlled clock to cover successive changes within one second.
 
-## [ ] 04 · Keep serving while books change
+## [x] 04 · Keep serving while books change
 
 **Requires 03.** Add background reconciliation, bounded work, cancellation, readiness, retries, full verification and unavailable-file handling. Separate filesystem discovery from archive reads. Add platform-specific cloud checks. Make failures observable through local diagnostics.
 
 **Done when** adding a book requires no restart, a partially copied book recovers, concurrent requests see coherent results and temporary root failure leaves cached metadata available. Exercise stale downloads, disconnected storage, sleep/wake and SIGTERM. Confirm placeholder behavior manually with an isolated macOS test directory before claiming iCloud support.
+
+**Verified** with generated EPUBs, a paused and resumed server process, a detached directory, and a synthetic book in an isolated macOS iCloud Drive folder. See [live updates](../README.md#live-updates) for operations and platform limits.
 
 ## [ ] 05 · Browse and search the collection
 

@@ -1,6 +1,7 @@
 package library
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -29,6 +31,18 @@ type candidate struct {
 // it with the directory. Unchanged files reuse cached metadata without opening
 // their EPUB contents. Changes are committed as one transactional generation.
 func Open(dir string, opts ...Option) (*Library, error) {
+	l, prev, err := prepare(dir, opts...)
+	if err != nil {
+		return nil, err
+	}
+	if err := l.scan(context.Background(), prev, scanMode{}); err != nil {
+		l.Close()
+		return nil, err
+	}
+	return l, nil
+}
+
+func prepare(dir string, opts ...Option) (*Library, *cachedGeneration, error) {
 	cfg := defaultOpenConfig()
 	for _, opt := range opts {
 		if opt != nil {
@@ -37,27 +51,27 @@ func Open(dir string, opts ...Option) (*Library, error) {
 	}
 	paths, err := resolveCachePaths(dir, cfg.cacheBase)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	root, err := os.OpenRoot(paths.root)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	rootID, err := rootIdentity(root)
 	if err != nil {
 		root.Close()
-		return nil, err
+		return nil, nil, err
 	}
 	lock, err := acquireCacheLock(paths)
 	if err != nil {
 		root.Close()
-		return nil, err
+		return nil, nil, err
 	}
 	store, err := openCacheStore(paths.dir)
 	if err != nil {
 		lock.Close()
 		root.Close()
-		return nil, err
+		return nil, nil, err
 	}
 	prev, err := store.loadCurrent()
 	if canRebuildCache(err) {
@@ -66,13 +80,13 @@ func Open(dir string, opts ...Option) (*Library, error) {
 		if clearErr := clearManagedCache(paths.dir); clearErr != nil {
 			lock.Close()
 			root.Close()
-			return nil, clearErr
+			return nil, nil, clearErr
 		}
 		store, err = openCacheStore(paths.dir)
 		if err != nil {
 			lock.Close()
 			root.Close()
-			return nil, err
+			return nil, nil, err
 		}
 		prev, err = store.loadCurrent()
 	}
@@ -80,35 +94,37 @@ func Open(dir string, opts ...Option) (*Library, error) {
 		store.Close()
 		lock.Close()
 		root.Close()
-		return nil, err
+		return nil, nil, err
 	}
 	if errors.Is(err, errNoGeneration) {
 		prev = nil
 	}
 
 	l := &Library{
-		root:   root,
-		byID:   make(map[string]int),
+		root: root, rootPath: paths.root, rootID: rootID,
+
 		cache:  store,
 		lock:   lock,
 		config: cfg,
 	}
-	books, updated, generation, err := l.reconcile(prev, rootID)
+	return l, prev, nil
+}
+
+func (l *Library) scan(ctx context.Context, prev *cachedGeneration, mode scanMode) error {
+	books, updated, generation, err := l.reconcile(ctx, prev, mode)
 	if err != nil {
-		l.Close()
-		return nil, err
+		return err
 	}
-	l.books = books
-	l.catalogUpdated = updated
-	l.generation = generation
+	l.setEntries(books, updated, generation)
+	return nil
+}
+
+func (l *Library) setEntries(books []entry, updated time.Time, generation int64) {
+	l.books, l.catalogUpdated, l.generation = books, updated, generation
+	l.byID = make(map[string]int, len(books))
 	for i := range books {
-		if _, exists := l.byID[books[i].pub.ID]; exists {
-			l.Close()
-			return nil, fmt.Errorf("duplicate edition identifier %q", books[i].pub.ID)
-		}
 		l.byID[books[i].pub.ID] = i
 	}
-	return l, nil
 }
 
 func rootIdentity(root *os.Root) (fileIdentityValue, error) {
@@ -142,27 +158,16 @@ type scanItem struct {
 	id           string
 }
 
-func (l *Library) reconcile(prev *cachedGeneration, rootID fileIdentityValue) ([]entry, time.Time, int64, error) {
-	l.warnings = nil
+func (l *Library) reconcile(ctx context.Context, prev *cachedGeneration, mode scanMode) ([]entry, time.Time, int64, error) {
+	rootID := l.rootID
+	if !l.rootAvailable() {
+		return nil, time.Time{}, 0, errRootUnavailable
+	}
 
-	names, err := candidateNames(l.root)
+	names, err := candidateNamesContext(ctx, l.root)
 	if err != nil {
 		return nil, time.Time{}, 0, err
 	}
-	if len(names) == 0 && prev != nil && len(prev.editions) > 0 {
-		// An empty directory that was populated before is suspect when the root
-		// identity changed (for example a disconnected or swapped mount). Require
-		// a same-root confirmation before committing removal of the catalog.
-		if !sameRootIdentity(prev.rootIdentity, rootID) {
-			return nil, time.Time{}, 0, errors.New("library root changed and now appears empty; refusing to remove cached catalog")
-		}
-		confirmed, err := candidateNames(l.root)
-		if err != nil {
-			return nil, time.Time{}, 0, err
-		}
-		names = confirmed
-	}
-
 	prevByName := make(map[string]*cachedEdition)
 	if prev != nil {
 		for i := range prev.editions {
@@ -171,9 +176,14 @@ func (l *Library) reconcile(prev *cachedGeneration, rootID fileIdentityValue) ([
 	}
 	prevConsumed := make(map[*cachedEdition]bool)
 
+	results, err := l.discover(ctx, names, prevByName, mode.verify)
+	if err != nil {
+		return nil, time.Time{}, 0, err
+	}
 	var items []*scanItem
-	for _, name := range names {
-		cur, err := statCandidate(l.root, name)
+	for i, name := range names {
+		res := results[i]
+		err := res.err
 		if errors.Is(err, errSkipped) {
 			continue
 		}
@@ -188,19 +198,16 @@ func (l *Library) reconcile(prev *cachedGeneration, rootID fileIdentityValue) ([
 			continue
 		}
 		pe := prevByName[name]
-		if pe != nil && fingerprintMatches(pe.source, cur) {
+		if res.reuse {
 			item := &scanItem{
 				name:         name,
 				source:       pe.source,
 				digest:       pe.source.digest,
 				primary:      pe.pub.PrimaryIdentifier,
-				pub:          clonePublication(pe.pub),
+				pub:          pe.pub,
 				reused:       true,
 				sameNamePrev: pe,
 			}
-			// Matching the previously indexed fingerprint means any former stale
-			// marker is resolved and the cached source is usable again.
-			item.pub.Stale = false
 			prevConsumed[pe] = true
 			for _, warning := range item.pub.Warnings {
 				l.addWarning(name, warning)
@@ -209,19 +216,7 @@ func (l *Library) reconcile(prev *cachedGeneration, rootID fileIdentityValue) ([
 			continue
 		}
 
-		cand, warnings, err := inspectCandidateWithHook(l.root, name, func() {
-			l.sourceOpens.Add(1)
-		})
-		if err != nil {
-			l.addWarning(name, err.Error())
-			if pe != nil {
-				item := preservedItem(pe)
-				l.addPreservedWarnings(name, item)
-				prevConsumed[pe] = true
-				items = append(items, item)
-			}
-			continue
-		}
+		cand, warnings := res.book, res.warnings
 		item := &scanItem{
 			name:          name,
 			source:        cand.source,
@@ -240,6 +235,28 @@ func (l *Library) reconcile(prev *cachedGeneration, rootID fileIdentityValue) ([
 			prevConsumed[pe] = true
 		}
 		items = append(items, item)
+	}
+
+	// Count usable entries after discovery. Directories, symlinks or a partial
+	// new file must not turn a suspicious empty result into a confirmed deletion.
+	if len(items) == 0 && prev != nil && len(prev.editions) > 0 {
+		if !sameRootIdentity(prev.rootIdentity, rootID) {
+			return nil, time.Time{}, 0, errors.New("library root changed and now appears empty; refusing to remove cached catalog")
+		}
+		if mode.background {
+			if !mode.confirmEmpty {
+				return nil, time.Time{}, 0, errConfirmEmpty
+			}
+		} else {
+			// One-shot callers have no next tick. Confirm the listing is stable.
+			confirmed, err := candidateNamesContext(ctx, l.root)
+			if err != nil {
+				return nil, time.Time{}, 0, err
+			}
+			if !slices.Equal(names, confirmed) {
+				return nil, time.Time{}, 0, errConfirmEmpty
+			}
+		}
 	}
 
 	// Identity pass 1: preserve IDs for unchanged files and same-path edits
@@ -344,42 +361,21 @@ func (l *Library) reconcile(prev *cachedGeneration, rootID fileIdentityValue) ([
 				item.pub.Updated = item.identityPrev.pub.Updated
 			}
 		}
-		if item.identityPrev != nil {
-			item.catalogSame = item.digest == item.identityPrev.source.digest &&
-				item.name == item.identityPrev.pub.Filename &&
-				publicationMetadataEqual(item.pub, item.identityPrev.pub)
+		if old := item.identityPrev; old != nil {
+			// A stale flag appears in live OPDS entries. The one-shot index
+			// keeps the last successful publication time on a failed read.
+			item.catalogSame = (!mode.background || item.pub.Stale == old.pub.Stale) &&
+				(item.reused || (item.digest == old.source.digest && item.name == old.pub.Filename && publicationMetadataEqual(item.pub, old.pub)))
 		}
 	}
-
-	catalogChanged := prev == nil
-	if prev != nil {
-		finalByID := make(map[string]*scanItem, len(items))
-		for _, item := range items {
-			finalByID[item.id] = item
-		}
-		if len(items) != len(prev.editions) {
+	// Entries have distinct IDs and each old edition has at most one match.
+	catalogChanged := prev == nil || len(items) != len(prev.editions)
+	for _, item := range items {
+		if !item.catalogSame {
 			catalogChanged = true
-		}
-		if !catalogChanged {
-			for i := range prev.editions {
-				pe := &prev.editions[i]
-				item := finalByID[pe.pub.ID]
-				if item == nil || !item.catalogSame || item.identityPrev == nil || item.identityPrev.pub.ID != pe.pub.ID {
-					catalogChanged = true
-					break
-				}
-			}
-		}
-		if !catalogChanged {
-			for _, item := range items {
-				if item.identityPrev == nil || item.identityPrev.pub.ID != item.id || !item.catalogSame {
-					catalogChanged = true
-					break
-				}
-			}
+			break
 		}
 	}
-
 	rawNow := l.config.now().UTC()
 	var catalogUpdated time.Time
 	switch {
@@ -395,7 +391,7 @@ func (l *Library) reconcile(prev *cachedGeneration, rootID fileIdentityValue) ([
 			if item.pub.Added.IsZero() {
 				item.pub.Added = catalogUpdated
 			}
-			if item.pub.Updated.IsZero() {
+			if item.pub.Updated.IsZero() || !item.catalogSame {
 				item.pub.Updated = catalogUpdated
 			}
 			continue
@@ -418,19 +414,11 @@ func (l *Library) reconcile(prev *cachedGeneration, rootID fileIdentityValue) ([
 
 	needsCommit := prev == nil || catalogChanged || !sameRootIdentity(prev.rootIdentity, rootID)
 	if !needsCommit {
-		prevByID := make(map[string]*cachedEdition, len(prev.editions))
-		for i := range prev.editions {
-			prevByID[prev.editions[i].pub.ID] = &prev.editions[i]
-		}
-		if len(items) != len(prev.editions) {
-			needsCommit = true
-		} else {
-			for _, item := range items {
-				pe := prevByID[item.id]
-				if pe == nil || !sourceFingerprintEqual(pe.source, item.source) || pe.pub.Stale != item.pub.Stale {
-					needsCommit = true
-					break
-				}
+		for _, item := range items {
+			pe := item.identityPrev
+			if !sourceFingerprintEqual(pe.source, item.source) || pe.pub.Stale != item.pub.Stale {
+				needsCommit = true
+				break
 			}
 		}
 	}
@@ -448,8 +436,14 @@ func (l *Library) reconcile(prev *cachedGeneration, rootID fileIdentityValue) ([
 	if prev != nil {
 		generation = prev.number
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, time.Time{}, 0, err
+	}
+	if !l.rootAvailable() {
+		return nil, time.Time{}, 0, errRootUnavailable
+	}
 	if needsCommit {
-		newGen, err := l.cache.commitGeneration(generationData{
+		newGen, err := l.cache.commitContext(ctx, generationData{
 			catalogUpdated: catalogUpdated,
 			committed:      rawNow,
 			rootIdentity:   rootID,
@@ -482,7 +476,7 @@ func preservedItem(pe *cachedEdition) *scanItem {
 		source:       pe.source,
 		digest:       pe.source.digest,
 		primary:      pe.pub.PrimaryIdentifier,
-		pub:          clonePublication(pe.pub),
+		pub:          pe.pub,
 		preserved:    true,
 		reused:       true,
 		sameNamePrev: pe,
@@ -591,6 +585,9 @@ func statCandidate(root *os.Root, name string) (sourceRef, error) {
 	if !info.Mode().IsRegular() {
 		return sourceRef{}, errSkipped
 	}
+	if isPlaceholder(info) {
+		return sourceRef{}, errPlaceholder
+	}
 	changeTime, changeKnown := fileChangeTime(info)
 	return sourceRef{
 		name:        name,
@@ -602,26 +599,30 @@ func statCandidate(root *os.Root, name string) (sourceRef, error) {
 	}, nil
 }
 
-func candidateNames(root *os.Root) ([]string, error) {
+func candidateNamesContext(ctx context.Context, root *os.Root) ([]string, error) {
 	dir, err := root.Open(".")
 	if err != nil {
 		return nil, err
 	}
-	entries, err := dir.ReadDir(-1)
-	dir.Close()
-	if err != nil {
-		return nil, err
-	}
+	defer dir.Close()
 	var names []string
-	for _, entry := range entries {
-		name := entry.Name()
-		if strings.HasPrefix(name, ".") {
-			continue
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-		if !strings.EqualFold(filepath.Ext(name), ".epub") {
-			continue
+		entries, err := dir.ReadDir(256)
+		if err != nil && err != io.EOF {
+			return nil, err
 		}
-		names = append(names, name)
+		for _, entry := range entries {
+			name := entry.Name()
+			if !strings.HasPrefix(name, ".") && strings.EqualFold(filepath.Ext(name), ".epub") {
+				names = append(names, name)
+			}
+		}
+		if err == io.EOF {
+			break
+		}
 	}
 	sort.Strings(names)
 	return names, nil
@@ -672,16 +673,19 @@ func libraryPublication(c candidate, id string) Publication {
 }
 
 func inspectCandidate(root *os.Root, name string) (candidate, []string, error) {
-	return inspectCandidateWithHook(root, name, nil)
+	return inspectCandidateWithHook(context.Background(), root, name, nil)
 }
 
-func inspectCandidateWithHook(root *os.Root, name string, onOpen func()) (candidate, []string, error) {
+func inspectCandidateWithHook(ctx context.Context, root *os.Root, name string, onOpen func()) (candidate, []string, error) {
 	lstat, err := root.Lstat(name)
 	if err != nil {
 		return candidate{}, nil, err
 	}
 	if !lstat.Mode().IsRegular() {
 		return candidate{}, nil, errSkipped
+	}
+	if isPlaceholder(lstat) {
+		return candidate{}, nil, errPlaceholder
 	}
 	if onOpen != nil {
 		onOpen()
@@ -696,6 +700,9 @@ func inspectCandidateWithHook(root *os.Root, name string, onOpen func()) (candid
 	if err != nil {
 		return candidate{}, nil, err
 	}
+	if isPlaceholder(info) {
+		return candidate{}, nil, errPlaceholder
+	}
 	if !info.Mode().IsRegular() || !os.SameFile(lstat, info) {
 		return candidate{}, nil, errors.New("file changed during scan")
 	}
@@ -703,13 +710,16 @@ func inspectCandidateWithHook(root *os.Root, name string, onOpen func()) (candid
 	changeTime, changeKnown := fileChangeTime(info)
 
 	hasher := sha256.New()
-	if _, err := io.Copy(hasher, f); err != nil {
+	if _, err := io.Copy(hasher, cancelReader{ctx, io.LimitReader(f, size+1)}); err != nil {
 		return candidate{}, nil, err
 	}
 	var digest [32]byte
 	copy(digest[:], hasher.Sum(nil))
 
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return candidate{}, nil, err
+	}
+	if err := ctx.Err(); err != nil {
 		return candidate{}, nil, err
 	}
 	pub, warnings, err := epub.Read(f, size)
@@ -720,6 +730,10 @@ func inspectCandidateWithHook(root *os.Root, name string, onOpen func()) (candid
 	after, err := f.Stat()
 	if err != nil {
 		return candidate{}, nil, err
+	}
+	named, err := root.Lstat(name)
+	if err != nil || !os.SameFile(after, named) || isPlaceholder(named) {
+		return candidate{}, nil, errors.New("file changed during scan")
 	}
 	afterChange, afterChangeKnown := fileChangeTime(after)
 	if after.Size() != size || !after.ModTime().Equal(info.ModTime()) || !os.SameFile(info, after) ||

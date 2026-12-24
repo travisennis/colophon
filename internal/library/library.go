@@ -79,6 +79,8 @@ type Warning struct {
 // Library is an immutable snapshot of the EPUBs in one root directory.
 type Library struct {
 	root           *os.Root
+	rootPath       string
+	rootID         fileIdentityValue
 	books          []entry
 	byID           map[string]int
 	warnings       []Warning
@@ -279,6 +281,9 @@ func (l *Library) OpenSource(id string) (*Source, error) {
 	if !ok {
 		return nil, ErrNotFound
 	}
+	if l.books[i].pub.Stale || !l.rootAvailable() {
+		return nil, ErrUnavailable
+	}
 	src := l.books[i].source
 
 	lstat, err := l.root.Lstat(src.name)
@@ -321,7 +326,7 @@ func (l *Library) OpenSource(id string) (*Source, error) {
 }
 
 func sourceMatches(src sourceRef, info os.FileInfo) bool {
-	if !info.Mode().IsRegular() ||
+	if isPlaceholder(info) || !info.Mode().IsRegular() ||
 		info.Size() != src.size || !info.ModTime().Equal(src.modTime) {
 		return false
 	}

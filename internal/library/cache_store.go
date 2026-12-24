@@ -1066,7 +1066,11 @@ func (s *cacheStore) loadSearchLists(generation int64, pubByID map[string]*Publi
 }
 
 func (s *cacheStore) commitGeneration(data generationData) (int64, error) {
-	tx, err := s.db.BeginTx(context.Background(), nil)
+	return s.commitContext(context.Background(), data)
+}
+
+func (s *cacheStore) commitContext(ctx context.Context, data generationData) (int64, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
@@ -1086,6 +1090,9 @@ func (s *cacheStore) commitGeneration(data generationData) (int64, error) {
 		return 0, err
 	}
 	for ord := range data.entries {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
 		if err := insertEdition(tx, generation, ord, &data.entries[ord]); err != nil {
 			return 0, err
 		}

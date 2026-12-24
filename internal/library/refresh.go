@@ -1,0 +1,199 @@
+package library
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+var (
+	errPlaceholder     = errors.New("file contents are not local; download the book to this device")
+	errRootUnavailable = errors.New("library root unavailable or replaced")
+	errConfirmEmpty    = errors.New("empty library awaiting a second scan")
+)
+
+// Live publishes one immutable snapshot per successful scan. A caller retains
+// the same pointer through an entire HTTP request, including timestamp lookup.
+type Live struct {
+	current atomic.Pointer[Library]
+	verify  chan struct{}
+}
+
+func NewLive() *Live { return &Live{verify: make(chan struct{}, 1)} }
+
+// Current returns a borrowed snapshot. Run owns its resources. A nil
+// result means the first catalog generation is still pending.
+func (v *Live) Current() *Library { return v.current.Load() }
+
+// Verify schedules a complete read of local books. Multiple requests while
+// a scan is running result in at most one additional verification pass.
+func (v *Live) Verify() {
+	select {
+	case v.verify <- struct{}{}:
+	default:
+	}
+}
+
+type scanMode struct{ background, confirmEmpty, verify bool }
+
+// Run owns the root and cache lock until cancellation. Only this goroutine
+// writes the cache. A delayed tick after system sleep triggers a single scan.
+func (v *Live) Run(ctx context.Context, dir string, interval time.Duration, out io.Writer, opts ...Option) error {
+	if interval <= 0 {
+		return errors.New("rescan interval must be positive")
+	}
+	owner, prev, err := prepare(dir, opts...)
+	if err != nil {
+		return err
+	}
+	defer owner.Close()
+	defer v.current.Store(nil)
+	snapshot := func() *Library {
+		return &Library{root: owner.root, rootPath: owner.rootPath, rootID: owner.rootID, config: owner.config, cache: owner.cache}
+	}
+	if prev != nil {
+		warm := snapshot()
+		entries := make([]entry, len(prev.editions))
+		for i, e := range prev.editions {
+			entries[i] = entry{pub: e.pub, source: e.source}
+		}
+		warm.setEntries(entries, prev.catalogUpdated, prev.number)
+		v.current.Store(warm)
+	}
+	tick := time.NewTicker(interval)
+	defer tick.Stop()
+	mode := scanMode{background: true}
+	var lastError string
+	var warnings []Warning
+	for ctx.Err() == nil {
+		select {
+		case <-v.verify:
+			mode.verify = true
+		default:
+		}
+		next := snapshot()
+		err := next.scan(ctx, prev, mode)
+		if ctx.Err() != nil {
+			return nil
+		}
+		mode.confirmEmpty = errors.Is(err, errConfirmEmpty)
+		if err != nil {
+			message := err.Error()
+			var pathErr *os.PathError
+			if errors.As(err, &pathErr) {
+				message = pathErr.Err.Error()
+			}
+			if message != lastError {
+				fmt.Fprintf(out, "scan deferred: %s; retrying\n", message)
+			}
+			lastError = message
+		} else {
+			changed := prev == nil || next.generation != prev.number
+			prev = next.cached()
+			v.current.Store(next)
+			if lastError != "" {
+				fmt.Fprintln(out, "scan recovered")
+				lastError = ""
+			}
+			if !slices.Equal(warnings, next.warnings) {
+				for _, w := range next.warnings {
+					fmt.Fprintf(out, "warning: %s: %s\n", w.Name, w.Message)
+				}
+				if len(next.warnings) == 0 {
+					fmt.Fprintln(out, "book warnings cleared")
+				}
+				warnings = next.warnings
+			}
+			if changed || mode.verify {
+				fmt.Fprintf(out, "scan complete: %d books, %d source opens, %d warnings\n", len(next.books), next.SourceOpens(), len(warnings))
+			}
+			mode.verify = false
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-v.verify:
+			mode.verify = true
+		case <-tick.C:
+		}
+	}
+	return nil
+}
+
+func (l *Library) cached() *cachedGeneration {
+	gen := &cachedGeneration{number: l.generation, catalogUpdated: l.catalogUpdated, rootIdentity: l.rootID, editions: make([]cachedEdition, len(l.books))}
+	for i, e := range l.books {
+		gen.editions[i] = cachedEdition{pub: e.pub, source: e.source}
+	}
+	return gen
+}
+
+// A directory handle can still point at a renamed or unmounted library.
+func (l *Library) rootAvailable() bool {
+	info, err := os.Lstat(l.rootPath)
+	return err == nil && info.IsDir() && sameRootIdentity(l.rootID, fileIdentity(info))
+}
+
+type scanResult struct {
+	book     candidate
+	warnings []string
+	reuse    bool
+	err      error
+}
+
+// Discovery performs only metadata operations. Archive workers own disjoint
+// result slots so warnings and ID assignment retain deterministic name order.
+func (l *Library) discover(ctx context.Context, names []string, previous map[string]*cachedEdition, verify bool) ([]scanResult, error) {
+	results := make([]scanResult, len(names))
+	var jobs []int
+	for i, name := range names {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		cur, err := statCandidate(l.root, name)
+		if err != nil {
+			results[i].err = err
+			continue
+		}
+		if pe := previous[name]; !verify && pe != nil && !pe.pub.Stale && fingerprintMatches(pe.source, cur) {
+			results[i].reuse = true
+			continue
+		}
+		jobs = append(jobs, i)
+	}
+	var workers sync.WaitGroup
+	var cursor atomic.Int64
+	for range min(3, len(jobs)) {
+		workers.Go(func() {
+			for ctx.Err() == nil {
+				n := int(cursor.Add(1)) - 1
+				if n >= len(jobs) {
+					return
+				}
+				i := jobs[n]
+				r := &results[i]
+				r.book, r.warnings, r.err = inspectCandidateWithHook(ctx, l.root, names[i], func() { l.sourceOpens.Add(1) })
+			}
+		})
+	}
+	workers.Wait()
+	return results, ctx.Err()
+}
+
+type cancelReader struct {
+	ctx context.Context
+	src io.Reader
+}
+
+func (r cancelReader) Read(b []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.src.Read(b)
+}

@@ -107,6 +107,12 @@ func TestCheckDiagnosticsTextAndJSON(t *testing.T) {
 	if strings.Contains(jsonOut.String(), dir) {
 		t.Fatalf("JSON output leaks absolute path:\n%s", jsonOut.String())
 	}
+	var wire struct {
+		Totals map[string]int `json:"totals"`
+	}
+	if err := json.Unmarshal(jsonOut.Bytes(), &wire); err != nil || wire.Totals["errors"] != 1 {
+		t.Fatalf("unexpected JSON totals: %s", jsonOut.String())
+	}
 	var report library.CheckReport
 	if err := json.Unmarshal(jsonOut.Bytes(), &report); err != nil {
 		t.Fatalf("parse JSON: %v\n%s", err, jsonOut.String())
@@ -239,6 +245,7 @@ func TestRunPrintsWarningsAndServesCatalog(t *testing.T) {
 	go func() { done <- run(ctx, []string{"-listen", "127.0.0.1:0", "-cache-dir", cacheBase, dir}, out) }()
 
 	catalogURL := waitForLine(t, out, "Catalog: ", 5*time.Second)
+	waitForLine(t, out, "warning: broken.epub:", 5*time.Second)
 	if warning := out.String(); !strings.Contains(warning, "warning: broken.epub:") {
 		t.Fatalf("missing broken sibling warning: %q", warning)
 	} else if strings.Contains(warning, dir) {

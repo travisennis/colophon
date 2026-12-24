@@ -16,12 +16,30 @@ import (
 
 // New returns the HTTP handler for one library snapshot.
 func New(lib *library.Library) http.Handler {
-	h := &handler{lib: lib}
+	return catalogHandler(func() *library.Library { return lib })
+}
+
+// NewLive pins each request to one committed generation, even across a refresh.
+func NewLive(live *library.Live) http.Handler { return catalogHandler(live.Current) }
+
+func catalogHandler(current func() *library.Library) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", handleHealth)
-	mux.HandleFunc("GET /opds", h.handleNavigation)
-	mux.HandleFunc("GET /opds/books", h.handleBooks)
-	mux.HandleFunc("GET /books/{id}/download", h.handleDownload)
+	mount := func(pattern string, serve func(*handler, http.ResponseWriter, *http.Request)) {
+		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			lib := current()
+			if lib == nil {
+				w.Header().Set("Retry-After", "2")
+				http.Error(w, "catalog is warming up", http.StatusServiceUnavailable)
+				return
+			}
+			serve(&handler{lib: lib}, w, r)
+		})
+	}
+	mount("GET /readyz", func(_ *handler, w http.ResponseWriter, r *http.Request) { handleHealth(w, r) })
+	mount("GET /opds", (*handler).handleNavigation)
+	mount("GET /opds/books", (*handler).handleBooks)
+	mount("GET /books/{id}/download", (*handler).handleDownload)
 	return mux
 }
 

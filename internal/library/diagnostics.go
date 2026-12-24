@@ -1,15 +1,17 @@
 package library
 
 import (
+	"context"
 	"errors"
 	"os"
 )
 
 // Diagnostic status values reported by Check.
 const (
-	StatusOK      = "ok"
-	StatusWarning = "warning"
-	StatusError   = "error"
+	StatusOK          = "ok"
+	StatusWarning     = "warning"
+	StatusError       = "error"
+	StatusUnavailable = "unavailable"
 )
 
 // Diagnostic describes the result of inspecting one candidate file. Fatal
@@ -25,10 +27,11 @@ type Diagnostic struct {
 
 // CheckTotals summarizes a CheckReport.
 type CheckTotals struct {
-	Files    int `json:"files"`
-	Books    int `json:"books"`
-	Warnings int `json:"warnings"`
-	Errors   int `json:"errors"`
+	Files       int `json:"files"`
+	Books       int `json:"books"`
+	Warnings    int `json:"warnings"`
+	Errors      int `json:"errors"`
+	Unavailable int `json:"unavailable,omitempty"`
 }
 
 // CheckReport is the deterministic offline diagnostics result for one root.
@@ -47,7 +50,7 @@ func Check(dir string) (CheckReport, error) {
 	}
 	defer root.Close()
 
-	names, err := candidateNames(root)
+	names, err := candidateNamesContext(context.Background(), root)
 	if err != nil {
 		return CheckReport{}, err
 	}
@@ -58,6 +61,11 @@ func Check(dir string) (CheckReport, error) {
 			continue
 		}
 		report.Totals.Files++
+		if errors.Is(err, errPlaceholder) {
+			report.Totals.Unavailable++
+			report.Files = append(report.Files, Diagnostic{Name: name, Status: StatusUnavailable, Warnings: []string{err.Error()}})
+			continue
+		}
 		if err != nil {
 			report.Files = append(report.Files, Diagnostic{
 				Name:   name,

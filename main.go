@@ -32,6 +32,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	flags.SetOutput(out)
 	addr := flags.String("listen", "127.0.0.1:8766", "HTTP listen address")
 	cacheDir := flags.String("cache-dir", "", "base directory for private per-root caches (default: OS user cache)")
+	interval := flags.Duration("rescan-interval", time.Minute, "time between library scans")
+	verify := flags.Bool("verify", false, "re-read all local EPUBs during the first scan")
 	check := flags.Bool("check", false, "inspect EPUB metadata and report diagnostics")
 	jsonOut := flags.Bool("json", false, "emit -check diagnostics as JSON")
 	resetCache := flags.Bool("reset-cache", false, "remove this library's private cache and exit")
@@ -43,6 +45,12 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return errors.New("expected one library directory (see -help)")
 	}
 	dir := flags.Arg(0)
+	if *interval <= 0 {
+		return errors.New("-rescan-interval must be positive")
+	}
+	if *verify && (*check || *resetCache) {
+		return errors.New("-verify is for server startup only")
+	}
 	if *jsonOut && !*check {
 		return errors.New("-json requires -check")
 	}
@@ -71,21 +79,16 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return nil
 	}
 
-	lib, err := library.Open(dir, library.WithCacheDir(*cacheDir))
-	if err != nil {
-		return err
+	live := library.NewLive()
+	if *verify {
+		live.Verify()
 	}
-	defer lib.Close()
-	for _, warning := range lib.Warnings() {
-		fmt.Fprintf(out, "warning: %s: %s\n", warning.Name, warning.Message)
-	}
-
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
 		return err
 	}
 	srv := &http.Server{
-		Handler:           httpserver.New(lib),
+		Handler:           httpserver.NewLive(live),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    1 << 20,
@@ -94,14 +97,44 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	fmt.Fprintf(out, "Health check: http://%s/healthz\n", ln.Addr())
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ln) }()
-	select {
-	case err := <-done:
-		return err
-	case <-ctx.Done():
-		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		return srv.Shutdown(shutdown)
+	indexCtx, stop := context.WithCancel(context.Background())
+	defer stop()
+	indexed := make(chan error, 1)
+	go func() { indexed <- live.Run(indexCtx, dir, *interval, out, library.WithCacheDir(*cacheDir)) }()
+	recheck := make(chan os.Signal, 1)
+	signal.Notify(recheck, syscall.SIGHUP)
+	defer signal.Stop(recheck)
+	var cause error
+running:
+	for {
+		select {
+		case <-recheck:
+			live.Verify()
+		case cause = <-done:
+			break running
+		case cause = <-indexed:
+			indexed = nil
+			break running
+		case <-ctx.Done():
+			break running
+		}
 	}
+	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutdown); err != nil {
+		srv.Close()
+		cause = errors.Join(cause, err)
+	}
+	stop()
+	if indexed != nil {
+		select {
+		case err := <-indexed:
+			cause = errors.Join(cause, err)
+		case <-shutdown.Done():
+			cause = errors.Join(cause, shutdown.Err())
+		}
+	}
+	return cause
 }
 
 func writeCheckText(out io.Writer, report library.CheckReport) {
@@ -109,6 +142,8 @@ func writeCheckText(out io.Writer, report library.CheckReport) {
 		switch file.Status {
 		case library.StatusError:
 			fmt.Fprintf(out, "%s: error: %s\n", file.Name, file.Error)
+		case library.StatusUnavailable:
+			fmt.Fprintf(out, "%s: unavailable: %s\n", file.Name, file.Warnings[0])
 		case library.StatusWarning:
 			for _, warning := range file.Warnings {
 				fmt.Fprintf(out, "%s: warning: %s\n", file.Name, warning)
@@ -116,6 +151,9 @@ func writeCheckText(out io.Writer, report library.CheckReport) {
 		}
 	}
 	totals := report.Totals
+	if totals.Unavailable > 0 {
+		fmt.Fprintf(out, "%d unavailable\n", totals.Unavailable)
+	}
 	fmt.Fprintf(out, "Checked %s: %s, %s, %s\n",
 		plural(totals.Files, "EPUB file", "EPUB files"),
 		plural(totals.Books, "book", "books"),

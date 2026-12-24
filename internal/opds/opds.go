@@ -209,6 +209,9 @@ func identifiersOf(book library.Publication) []string {
 
 func bookDescription(book library.Publication) string {
 	var parts []string
+	if book.Stale {
+		parts = append(parts, "Temporarily unavailable")
+	}
 	if len(book.Creators) > 0 {
 		parts = append(parts, "by "+strings.Join(book.Creators, ", "))
 	} else {
