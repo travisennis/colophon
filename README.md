@@ -2,7 +2,7 @@
 
 A metadata-first EPUB library and OPDS server for a directory of books.
 
-**Status — slice 02.** The executable scans top-level EPUBs, preserves EPUB 2 and 3 publication metadata, serves OPDS navigation and acquisition feeds, and downloads verified original EPUB bytes. Search, covers, persistent caching, background refresh and the web catalog are planned. Follow the [implementation slices](docs/implementation.md) for progress and the [design](docs/design.md) for decisions.
+**Status — slice 03.** The executable scans top-level EPUBs, preserves EPUB 2 and 3 publication metadata, serves OPDS navigation and acquisition feeds, and downloads verified original EPUB bytes. A private per-root SQLite cache now stores normalized metadata and source fingerprints so a restart with unchanged files opens zero EPUB contents. Search, covers, background refresh, readiness handling and the web catalog are planned. Follow the [implementation slices](docs/implementation.md) for progress and the [design](docs/design.md) for decisions.
 
 ## Run from source
 
@@ -12,14 +12,43 @@ With Go 1.27 installed, run these commands in the checkout.
 CGO_ENABLED=0 go build -o colophon .
 ./colophon -check "$HOME/Books"
 ./colophon -check -json "$HOME/Books"
+./colophon -cache-dir /var/tmp/colophon-cache "$HOME/Books"
+./colophon -reset-cache -cache-dir /var/tmp/colophon-cache "$HOME/Books"
 ./colophon "$HOME/Books"
 ```
 
 Open the [OPDS catalog](http://127.0.0.1:8766/opds) or run `curl -fsS http://127.0.0.1:8766/opds` in another terminal. The navigation feed links to the acquisition feed at `/opds/books`, whose entries link to original EPUB downloads at `/books/{id}/download`. The [health check](http://127.0.0.1:8766/healthz) stays available for scripts. Stop with Ctrl-C. To install on this machine, run `CGO_ENABLED=0 go install .` with your Go bin directory on PATH.
 
-At startup the server resolves `META-INF/container.xml`, reads the declared package document and manifest relative to it, and builds an immutable list with title, creators, public edition ID, modification time and a verified source reference. EPUB 3 refinements and EPUB 2 legacy attributes are preserved separately from derived display values:
+Flags: `-listen` selects the listen address (default `127.0.0.1:8766`), `-cache-dir` selects the base directory for private per-root caches, `-reset-cache` removes the cache for the given library directory and exits, `-check` runs offline diagnostics and `-json` formats `-check` as JSON. `-json` requires `-check`; `-reset-cache` cannot be combined with `-check`. Unknown keys and a cache path inside the library are rejected.
 
-- ordered titles keep main, subtitle, alternate-script, language, file-as and display-sequence values; display adds compatible explicitly labeled subtitles to the main title. Search includes every variant, including translations.
+## Private cache and warm startup
+
+The default cache base is `$XDG_CACHE_HOME/colophon` on Linux and `~/Library/Caches/colophon` on macOS (`os.UserCacheDir` plus `colophon`). Each resolved library root gets a private subdirectory named from a SHA-256 digest of the canonical root path, with mode `0700`. SQLite metadata (`catalog.sqlite`) and the writer lock (`lock`) are created with mode `0600`; a separate `thumbs` directory is reserved for immutable image derivatives in a later slice. `-cache-dir` overrides the base, never the per-root naming scheme, and is rejected when it resolves inside the library.
+
+At startup the executable enumerates top-level regular `.epub` files and compares each file's relative name, file identity, size and nanosecond modification and change times with the cached source fingerprint. Matching files reuse cached rows without opening EPUB contents; tests assert zero source opens on unchanged restarts. Changed or new files are hashed, parsed with the EPUB extractor, rechecked for stability, then one transaction writes a complete new generation: normalized edition, title, person, identifier, date, series, subject, cover, warning and search-term tables plus source fingerprints. The transaction switches the current generation pointer and prunes the retired generation; a failed scan or commit leaves the last committed generation and its catalog change time intact.
+
+Schema and extractor versions are stored independently in the cache. Colophon rebuilds its managed cache files from the EPUBs on a version mismatch, detected database corruption or inconsistent cached records. Other errors such as lock contention or permission failures stop startup without clearing the cache. See the [SQLite qualification](docs/sqlite.md) for build measurements and licensing. Cache loss preserves bibliographic extraction results and deterministic single-book IDs, but resets observed-addition and change timestamps and may reset continuity across edits. A second process opening the same root is refused by the writer lock (`ErrCacheLocked`).
+
+A previously populated root that suddenly enumerates as empty is treated as suspicious when the directory identity changed (for example a disconnected or replaced mount); startup refuses to remove the cached catalog. With the same root identity, a repeated empty enumeration confirms deletion and commits a valid empty generation, so deleting the last book advances the feeds. A changed file that can no longer be read keeps its last-good metadata with a stale flag and a warning; downloads for it return 503 until the source matches the persisted fingerprint again. A broken new sibling only produces a warning.
+
+`-reset-cache` removes Colophon's managed files for one root under the explicit cache base. It never recursively clears the supplied cache base, leaves unknown files in the per-root directory untouched, does not follow symlinks at managed names, refuses to run while the library holds the writer lock, and requires the library path to resolve so the per-root directory can be located.
+
+## Identity, change time and added-date limits
+
+Each file instance receives an opaque public edition ID (`urn:colophon:edition:…`) seeded from the initial content digest; bibliographic identifiers and work keys remain separate fields. IDs are persisted with each generation and reused across warm restarts.
+
+- Byte-identical copies receive distinct IDs. When a copy appears next to an existing book, the existing book keeps its Atom ID and acquisition URL, and adding or removing the copy never changes the original. If the original is removed instead, the surviving copy keeps the ID it was assigned. Duplicate public IDs are rejected before any generation is published.
+- An unambiguous rename (one disappeared path and one new path with the same digest) preserves the ID and added time.
+- Identical bytes at the same path keep the ID. If the bytes change, a same-path replacement preserves the ID only when both versions declare the same nonempty package primary identifier. A changed or missing primary identifier, an ambiguous multi-file rename, or an unrelated replacement gets a fresh ID.
+- A mutable filename or work key is never the Atom ID. Cache loss may reset ID continuity across edits and duplicate-copy history.
+
+Three times stay separate. `Added` is the first time this cache observed the edition and survives warm restarts, renames and preserved-ID metadata edits. `Updated` is the edition's actual catalog change time, used for Atom entry `updated`. `CatalogUpdated` is the committed catalog change time, persisted independently of file modification times and used for the root feed, its All Books entry and the acquisition feed. Adding or removing an older book, deleting the newest book, or deleting the last book advances the serialized UTC update time (with subsecond precision so successive changes within one second remain distinct). Unchanged restarts and failed scans keep the previous time; an initially empty library gets its real creation time. Cache loss or a cache rebuild resets `Added`, `Updated` and `CatalogUpdated` to the rebuild time. EPUB files do not carry an added date, so observed addition is a cache-local fact, not a bibliographic claim. Background reconciliation and periodic rescans are not implemented yet; these times currently change on restart.
+
+## Metadata and downloads
+
+At startup the server resolves `META-INF/container.xml`, reads the declared package document and manifest relative to it, and builds an immutable snapshot with title, creators, public edition ID, modification time and a verified source reference. EPUB 3 refinements and EPUB 2 legacy attributes are preserved separately from derived display values:
+
+- ordered titles keep main, subtitle, alternate-script, language, file-as and display-sequence values; display adds compatible explicitly labeled subtitles to the main title. Search includes every variant, including translations;
 - creators and contributors stay separate with roles, sort names and alternate scripts; a translator remains a contributor;
 - all identifiers retain schemes, the package primary identifier and work references, distinct from Colophon's opaque edition ID;
 - dates retain original text and year, month, day or full-timestamp precision, while package modification and filesystem modification remain separate fields;
@@ -30,13 +59,13 @@ At startup the server resolves `META-INF/container.xml`, reads the declared pack
 
 Acquisition entries emit bibliographic date as Dublin Core `dcterms:issued` at its declared precision, and omit Atom `published` unless a reliable full timestamp exists. Entry summaries include contributors and series for clients ignoring extension elements. A book without creators keeps the `by unknown author` fallback.
 
-`-check` inspects every regular, non-hidden top-level `.epub` file (skipping symlinks, directories, dotfiles and other extensions) without opening a server. It prints a line per problem file with `warning:` for a usable book with recoverable issues or `error:` for a fatal archive/package failure, followed by totals. `-check -json` writes the same report to standard output as JSON with per-file `status`, `fatal`, `error` and `warnings` fields plus `totals` (`files`, `books`, `warnings`, `errors`). `-json` requires `-check`. Neither output contains the absolute library path.
+`-check` inspects every regular, non-hidden top-level `.epub` file (skipping symlinks, directories, dotfiles and other extensions) without opening a server or using the cache. It prints a line per problem file with `warning:` for a usable book with recoverable issues or `error:` for a fatal archive/package failure, followed by totals. `-check -json` writes the same report to standard output as JSON with per-file `status`, `fatal`, `error` and `warnings` fields plus `totals` (`files`, `books`, `warnings`, `errors`). Neither output contains the absolute library path.
 
-Normalized, case-folded, accent-insensitive search inputs over titles, people, series, identifiers, subjects and filename are prepared per edition; there is no search endpoint yet. Search indexes both raw and compact identifier forms (for example ISBN with and without hyphens).
+Normalized, case-folded, accent-insensitive search inputs over titles, people, series, identifiers, subjects and filename are prepared per edition and cached in normalized tables; there is no search endpoint yet. Search indexes both raw and compact identifier forms (for example ISBN with and without hyphens).
 
-A broken sibling produces a startup warning and is skipped without affecting valid books. Downloads reopen the file through the library root and verify that it is still the same regular file with the same size, modification time and inode change time (falling back to a streaming SHA-256 check where change time is unavailable or falls on a whole second). Missing files, symlinks and detected changes return 503 before conditional, HEAD, range and ordinary downloads. This check depends on filesystem timestamp precision. It cannot prevent edits during an active transfer.
+A broken sibling produces a startup warning and is skipped without affecting valid books. Downloads reopen the file through the library root and verify that it is still the same regular file with the same size, modification time and change time (falling back to a streaming SHA-256 check where change time is unavailable or falls on a whole second). Missing files, symlinks and detected changes return 503 before conditional, HEAD, range and ordinary downloads. This check depends on filesystem timestamp precision. It cannot prevent edits during an active transfer. A changed, unreadable file keeps its cached metadata marked stale rather than serving changed bytes under old metadata.
 
-The list is held in memory only; persistent caching, background rescans, cover delivery and search arrive in later slices. Observed-addition and indexing timestamps will be added with the persistent cache; current metadata keeps package modification and filesystem change separate. Date parsing accepts ISO-style year, year-month, year-month-day and RFC 3339 timestamps; unrecognized values are preserved with a warning. Markup in descriptions is reduced to plain text, and accent folding covers common Latin characters and ligatures.
+Download and feed behavior still uses an in-memory immutable snapshot per process. Background reconciliation, readiness/503-before-first-generation handling, cover delivery and search endpoints arrive in later slices. Date parsing accepts ISO-style year, year-month, year-month-day and RFC 3339 timestamps; unrecognized values are preserved with a warning. Markup in descriptions is reduced to plain text, and accent folding covers common Latin characters and ligatures.
 
 ## Install on a Linux server
 
@@ -47,8 +76,8 @@ mkdir -p dist
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o dist/colophon .
 ```
 
-Copy just `dist/colophon` to the server. Make it executable and run it as a user with read access to the books. The default listener is loopback. Use `-listen 192.168.1.20:8766` with the server's own address only on a trusted LAN. No authentication or TLS is built in.
+Copy just `dist/colophon` to the server. Make it executable and run it as a user with read access to the books and write access to its cache directory. The default listener is loopback. Use `-listen 192.168.1.20:8766` with the server's own address only on a trusted LAN. No authentication or TLS is built in. SQLite is provided by the pure-Go `modernc.org/sqlite` driver, so CGO is not required; the database is only a private disposable cache and needs no database installation.
 
 ## Develop
 
-Run `gofmt -l .`, `go test ./...`, `go vet ./...`, `go test -race ./...` and `CGO_ENABLED=0 go build -o colophon .`. Use generated fixtures in temporary directories. Keep books, personal records and generated caches out of Git.
+Run `gofmt -l .`, `go test ./...`, `go vet ./...`, `go test -race ./...` and `CGO_ENABLED=0 go build -o colophon .`. Use generated EPUB fixtures in temporary directories and pass temporary cache directories in tests; never point tests at a user library or the real user cache. Keep books, personal records and generated caches out of Git.

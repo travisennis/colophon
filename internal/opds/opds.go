@@ -77,9 +77,9 @@ type entryXML struct {
 	Links []linkXML `xml:"link"`
 }
 
-// Navigation renders the root OPDS navigation feed.
-func Navigation(books []library.Publication) ([]byte, error) {
-	updated := feedUpdated(books)
+// Navigation renders the root OPDS navigation feed. updated is the persisted
+// committed catalog change time for the generation being served.
+func Navigation(books []library.Publication, updated time.Time) ([]byte, error) {
 	count := len(books)
 	feed := feedXML{
 		ID:      "urn:colophon:feed:root",
@@ -105,9 +105,9 @@ func Navigation(books []library.Publication) ([]byte, error) {
 	return marshalFeed(feed)
 }
 
-// Books renders the acquisition feed for all books.
-func Books(books []library.Publication) ([]byte, error) {
-	updated := feedUpdated(books)
+// Books renders the acquisition feed for all books. updated is the persisted
+// committed catalog change time for the generation being served.
+func Books(books []library.Publication, updated time.Time) ([]byte, error) {
 	entries := make([]entryXML, 0, len(books))
 	for _, book := range books {
 		entries = append(entries, bookEntry(book))
@@ -138,7 +138,7 @@ func bookEntry(book library.Publication) entryXML {
 	entry := entryXML{
 		Title:        book.Title,
 		ID:           book.ID,
-		Updated:      formatTime(book.Modified),
+		Updated:      formatTime(entryUpdated(book)),
 		Authors:      authors,
 		Contributors: contributors,
 		Issued:       bibliographicDate(book),
@@ -271,21 +271,18 @@ func formatCount(count int) string {
 	return fmt.Sprintf("%d books", count)
 }
 
-func feedUpdated(books []library.Publication) time.Time {
-	updated := epoch
-	for _, book := range books {
-		if book.Modified.After(updated) {
-			updated = book.Modified
-		}
+func entryUpdated(book library.Publication) time.Time {
+	if !book.Updated.IsZero() {
+		return book.Updated
 	}
-	return updated
+	return book.Modified
 }
 
 func formatTime(t time.Time) string {
 	if t.IsZero() {
 		t = epoch
 	}
-	return t.UTC().Format(time.RFC3339)
+	return t.UTC().Format(time.RFC3339Nano)
 }
 
 func marshalFeed(feed feedXML) ([]byte, error) {

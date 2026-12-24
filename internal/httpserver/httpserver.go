@@ -35,7 +35,7 @@ func handleHealth(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (h *handler) handleNavigation(w http.ResponseWriter, r *http.Request) {
-	body, err := opds.Navigation(h.lib.List())
+	body, err := opds.Navigation(h.lib.List(), h.lib.CatalogUpdated())
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
@@ -44,7 +44,7 @@ func (h *handler) handleNavigation(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) handleBooks(w http.ResponseWriter, r *http.Request) {
-	body, err := opds.Books(h.lib.List())
+	body, err := opds.Books(h.lib.List(), h.lib.CatalogUpdated())
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return

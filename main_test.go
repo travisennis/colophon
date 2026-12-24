@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -131,8 +132,78 @@ func TestCheckDiagnosticsTextAndJSON(t *testing.T) {
 	}
 }
 
+func TestResetCacheFlagUsesExplicitScope(t *testing.T) {
+	dir := t.TempDir()
+	cacheBase := filepath.Join(t.TempDir(), "cache")
+	data, err := epubtest.Build(epubtest.Book{Title: "Reset Me"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "book.epub"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	lib, err := library.Open(dir, library.WithCacheDir(cacheBase))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lib.Close(); err != nil {
+		t.Fatal(err)
+	}
+	cacheDir, err := library.CacheDir(dir, cacheBase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	database := filepath.Join(cacheDir, "catalog.sqlite")
+	if _, err := os.Stat(database); err != nil {
+		t.Fatalf("cache database not created: %v", err)
+	}
+	keep := filepath.Join(cacheBase, "keep.txt")
+	if err := os.WriteFile(keep, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	if err := run(context.Background(), []string{"-reset-cache", "-cache-dir", cacheBase, dir}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "Cache reset.") {
+		t.Fatalf("reset output = %q", out.String())
+	}
+	if _, err := os.Stat(database); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("cache database still exists after reset: %v", err)
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Fatalf("-reset-cache removed cache base contents: %v", err)
+	}
+
+	rebuilt, err := library.Open(dir, library.WithCacheDir(cacheBase))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opens := rebuilt.SourceOpens(); opens != 1 {
+		t.Fatalf("rebuild after CLI reset opens = %d, want 1", opens)
+	}
+	if err := rebuilt.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, args := range [][]string{
+		{"-reset-cache", "-check", dir},
+		{"-reset-cache", "-cache-dir", filepath.Join(dir, "inside"), dir},
+		{"-reset-cache", filepath.Join(dir, "missing")},
+	} {
+		if err := run(context.Background(), args, &out); err == nil {
+			t.Errorf("run(%v) succeeded, want error", args)
+		}
+	}
+	inside := filepath.Join(dir, "inside")
+	if _, err := os.Stat(inside); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("rejected cache inside library was created: %v", err)
+	}
+}
+
 func TestRoutes(t *testing.T) {
-	lib, err := library.Open(t.TempDir())
+	lib, err := library.Open(t.TempDir(), library.WithCacheDir(filepath.Join(t.TempDir(), "cache")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,9 +233,10 @@ func TestRunPrintsWarningsAndServesCatalog(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	cacheBase := filepath.Join(t.TempDir(), "cache")
 	out := &safeBuffer{}
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, []string{"-listen", "127.0.0.1:0", dir}, out) }()
+	go func() { done <- run(ctx, []string{"-listen", "127.0.0.1:0", "-cache-dir", cacheBase, dir}, out) }()
 
 	catalogURL := waitForLine(t, out, "Catalog: ", 5*time.Second)
 	if warning := out.String(); !strings.Contains(warning, "warning: broken.epub:") {

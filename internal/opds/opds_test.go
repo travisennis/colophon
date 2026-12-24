@@ -46,7 +46,7 @@ type atomEntry struct {
 
 func TestNavigationFeed(t *testing.T) {
 	books := []library.Publication{{ID: "urn:colophon:edition:abc", Title: "One"}}
-	data, err := opds.Navigation(books)
+	data, err := opds.Navigation(books, time.Date(2024, 5, 6, 7, 8, 9, 0, time.UTC))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestBooksFeedEscapesAndLinks(t *testing.T) {
 		Modified: time.Date(2024, 5, 6, 7, 8, 9, 0, time.UTC),
 		Size:     1234,
 	}}
-	data, err := opds.Books(books)
+	data, err := opds.Books(books, time.Date(2024, 5, 6, 7, 8, 9, 0, time.UTC))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func TestAcquisitionEntriesHaveContentOrAlternate(t *testing.T) {
 		{ID: "urn:colophon:edition:with-author", Title: "With Author", Creators: []string{"Ada Lovelace"}},
 		{ID: "urn:colophon:edition:no-author", Title: "No Author"},
 	}
-	data, err := opds.Books(books)
+	data, err := opds.Books(books, time.Date(2024, 5, 6, 7, 8, 9, 0, time.UTC))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +169,7 @@ func entryHasContentOrAlternate(entry atomEntry) bool {
 }
 
 func TestEmptyBooksFeedIsValid(t *testing.T) {
-	data, err := opds.Books(nil)
+	data, err := opds.Books(nil, time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}

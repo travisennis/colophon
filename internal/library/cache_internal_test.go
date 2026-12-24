@@ -1,0 +1,445 @@
+package library
+
+import (
+	"database/sql"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/travisennis/colophon/internal/epub/epubtest"
+	_ "modernc.org/sqlite"
+)
+
+func internalRichBook() epubtest.Book {
+	return epubtest.Book{
+		Titles: []epubtest.TitleSpec{
+			{
+				Text:     "Normalized Craft",
+				Type:     "main",
+				Language: "en",
+				FileAs:   "Craft, Normalized",
+				AlternateScripts: []epubtest.LocalizedText{
+					{Text: "Alternate Craft", Language: "fr"},
+				},
+			},
+			{Text: "A Subtitle", Type: "subtitle"},
+		},
+		CreatorSpecs: []epubtest.PersonSpec{
+			{
+				Name: "Émile Zola", Role: "aut", FileAs: "Zola, Émile",
+				AlternateScripts: []epubtest.LocalizedText{{Text: "Alternate Name", Language: "fr"}},
+			},
+		},
+		Contributors: []epubtest.PersonSpec{{Name: "Mira T.", Role: "trl"}},
+		Identifiers: []epubtest.IdentifierSpec{
+			{ID: "uid", Value: "urn:isbn:9780141439518", Scheme: "ISBN", Primary: true},
+			{ID: "work-id", Value: "urn:work:normalized-1", Scheme: "work"},
+		},
+		Dates: []epubtest.DateSpec{
+			{Text: "1895", Event: "publication"},
+			{Text: "2020-05-06T07:08:09Z", Event: "modification"},
+		},
+		Publishers:      []string{"Acme Press"},
+		Languages:       []string{"en", "fr"},
+		Rights:          []string{"Public Domain"},
+		Subjects:        []string{"Classics", "Fiction"},
+		Description:     "A <b>normalized</b> description.",
+		Series:          []epubtest.SeriesSpec{{Name: "Saga", Type: "series", Position: "2.5"}, {Name: "Complete Works", Type: "set"}},
+		Covers:          []epubtest.CoverSpec{{ID: "cover-img", Path: "images/cover.jpg", MediaType: "image/jpeg"}},
+		PackageModified: "2020-01-02T03:04:05Z",
+	}
+}
+
+func writeInternalBook(t *testing.T, dir, name string, book epubtest.Book) []byte {
+	t.Helper()
+	data, err := epubtest.Build(book)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func openTestDB(t *testing.T, dir, cacheBase string) *sql.DB {
+	t.Helper()
+	cacheDir, err := CacheDir(dir, cacheBase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", filepath.Join(cacheDir, cacheDatabaseName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	return db
+}
+
+func queryCount(t *testing.T, db *sql.DB, query string, args ...any) int {
+	t.Helper()
+	var count int
+	if err := db.QueryRow(query, args...).Scan(&count); err != nil {
+		t.Fatalf("query %q: %v", query, err)
+	}
+	return count
+}
+
+func TestCacheStoresNormalizedTablesAndTransactionalGenerations(t *testing.T) {
+	dir := t.TempDir()
+	cacheBase := filepath.Join(t.TempDir(), "cache")
+	t1 := time.Date(2024, 12, 1, 0, 0, 0, 0, time.UTC)
+	now := t1
+	writeInternalBook(t, dir, "craft.epub", internalRichBook())
+
+	lib, err := Open(dir, WithCacheDir(cacheBase), WithClock(func() time.Time { return now }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opens := lib.SourceOpens(); opens != 1 {
+		t.Fatalf("cold opens = %d, want 1", opens)
+	}
+	if err := lib.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	db := openTestDB(t, dir, cacheBase)
+	var userVersion int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&userVersion); err != nil {
+		t.Fatal(err)
+	}
+	if userVersion != cacheSchemaVersion {
+		t.Fatalf("user_version = %d, want %d", userVersion, cacheSchemaVersion)
+	}
+	for key, want := range map[string]string{
+		"schema_version":    "1",
+		"extractor_version": "1",
+	} {
+		var value string
+		if err := db.QueryRow("SELECT meta_value FROM cache_meta WHERE meta_key = ?", key).Scan(&value); err != nil {
+			t.Fatal(err)
+		}
+		if value != want {
+			t.Fatalf("cache_meta %s = %q, want %q", key, value, want)
+		}
+	}
+
+	rows, err := db.Query("SELECT name FROM sqlite_master WHERE type = 'table'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tables := map[string]bool{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			t.Fatal(err)
+		}
+		tables[name] = true
+	}
+	rows.Close()
+	for _, want := range []string{
+		"cache_meta", "generations", "catalog_state", "editions", "sources",
+		"titles", "title_alternate_scripts", "people", "person_alternate_names",
+		"dates", "publication_dates", "identifiers", "series", "covers",
+		"creators", "contributors", "work_references", "publishers", "languages",
+		"rights", "subjects", "descriptions", "warnings", "search_lists",
+	} {
+		if !tables[want] {
+			t.Errorf("missing normalized table %q", want)
+		}
+	}
+
+	if got := queryCount(t, db, "SELECT count(*) FROM generations"); got != 1 {
+		t.Fatalf("generations = %d, want 1", got)
+	}
+	if got := queryCount(t, db, "SELECT count(*) FROM catalog_state"); got != 1 {
+		t.Fatalf("catalog_state rows = %d", got)
+	}
+	var catalogUpdated int64
+	if err := db.QueryRow("SELECT catalog_updated_ns FROM generations").Scan(&catalogUpdated); err != nil {
+		t.Fatal(err)
+	}
+	if catalogUpdated != t1.UnixNano() {
+		t.Fatalf("catalog_updated_ns = %d, want %d", catalogUpdated, t1.UnixNano())
+	}
+	for table, want := range map[string]int{
+		"editions": 1, "sources": 1, "titles": 2, "title_alternate_scripts": 1,
+		"people": 2, "person_alternate_names": 1, "dates": 2, "publication_dates": 1,
+		"identifiers": 2, "series": 2, "covers": 1, "creators": 1, "contributors": 1,
+		"publishers": 1, "languages": 2, "rights": 1, "subjects": 2, "descriptions": 1,
+	} {
+		if got := queryCount(t, db, "SELECT count(*) FROM "+table); got != want {
+			t.Errorf("%s rows = %d, want %d", table, got, want)
+		}
+	}
+	if got := queryCount(t, db, "SELECT count(*) FROM search_lists"); got == 0 {
+		t.Fatal("search_lists has no normalized rows")
+	}
+	db.Close()
+
+	// An unchanged warm start must not write another generation.
+	now = t1.Add(time.Hour)
+	warm, err := Open(dir, WithCacheDir(cacheBase), WithClock(func() time.Time { return now }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opens := warm.SourceOpens(); opens != 0 {
+		t.Fatalf("warm opens = %d, want 0", opens)
+	}
+	warm.Close()
+
+	db = openTestDB(t, dir, cacheBase)
+	if got := queryCount(t, db, "SELECT count(*) FROM generations"); got != 1 {
+		t.Fatalf("unchanged warm start wrote generations = %d", got)
+	}
+	db.Close()
+
+	// Replacing the book commits generation 2 atomically and prunes generation 1.
+	now = t1.Add(2 * time.Hour)
+	writeInternalBook(t, dir, "craft.epub", epubtest.Book{Title: "Changed Craft", Creators: []string{"Writer"}})
+	changed, err := Open(dir, WithCacheDir(cacheBase), WithClock(func() time.Time { return now }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opens := changed.SourceOpens(); opens != 1 {
+		t.Fatalf("replacement opens = %d, want 1", opens)
+	}
+	changed.Close()
+
+	db = openTestDB(t, dir, cacheBase)
+	if got := queryCount(t, db, "SELECT count(*) FROM generations"); got != 1 {
+		t.Fatalf("generations after replacement = %d, want 1", got)
+	}
+	var generation int64
+	if err := db.QueryRow("SELECT generation FROM catalog_state WHERE singleton = 1").Scan(&generation); err != nil {
+		t.Fatal(err)
+	}
+	if generation != 2 {
+		t.Fatalf("current generation = %d, want 2", generation)
+	}
+	if err := db.QueryRow("SELECT catalog_updated_ns FROM generations WHERE generation = ?", generation).Scan(&catalogUpdated); err != nil {
+		t.Fatal(err)
+	}
+	if catalogUpdated != now.UnixNano() {
+		t.Fatalf("replacement catalog_updated_ns = %d, want %d", catalogUpdated, now.UnixNano())
+	}
+	for _, table := range []string{"editions", "sources", "titles", "people", "dates", "identifiers", "series", "covers", "creators", "subjects", "search_lists"} {
+		if got := queryCount(t, db, "SELECT count(*) FROM "+table+" WHERE generation <> ?", generation); got != 0 {
+			t.Errorf("%s retained %d rows from an old generation", table, got)
+		}
+	}
+}
+
+func TestCacheRejectsDuplicatePublicIDsBeforePublishing(t *testing.T) {
+	dir := t.TempDir()
+	cacheBase := filepath.Join(t.TempDir(), "cache")
+	t1 := time.Date(2024, 12, 2, 0, 0, 0, 0, time.UTC)
+	now := t1
+
+	initial, err := Open(dir, WithCacheDir(cacheBase), WithClock(func() time.Time { return now }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := initial.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	writeInternalBook(t, dir, "a.epub", epubtest.Book{Title: "A"})
+	writeInternalBook(t, dir, "b.epub", epubtest.Book{Title: "B"})
+	now = t1.Add(100 * time.Millisecond)
+	_, err = Open(dir, WithCacheDir(cacheBase), WithClock(func() time.Time { return now }),
+		withFreshEditionID(func([32]byte, string, map[string]bool) string {
+			return "urn:colophon:edition:forced-duplicate"
+		}))
+	if err == nil {
+		t.Fatal("Open succeeded with duplicate public IDs")
+	}
+	if !strings.Contains(err.Error(), "duplicate edition identifier") {
+		t.Fatalf("duplicate error = %v", err)
+	}
+
+	db := openTestDB(t, dir, cacheBase)
+	if got := queryCount(t, db, "SELECT count(*) FROM generations"); got != 1 {
+		t.Fatalf("rejected generation count = %d, want 1", got)
+	}
+	var updated int64
+	if err := db.QueryRow("SELECT catalog_updated_ns FROM generations").Scan(&updated); err != nil {
+		t.Fatal(err)
+	}
+	if updated != t1.UnixNano() {
+		t.Fatalf("rejected generation advanced timestamp to %d, want %d", updated, t1.UnixNano())
+	}
+	if got := queryCount(t, db, "SELECT count(*) FROM editions"); got != 0 {
+		t.Fatalf("rejected generation published %d editions", got)
+	}
+	db.Close()
+
+	// Removing the new files leaves the previously committed empty catalog and
+	// its timestamp intact even though the failed scan happened at a later time.
+	if err := os.Remove(filepath.Join(dir, "a.epub")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, "b.epub")); err != nil {
+		t.Fatal(err)
+	}
+	now = t1.Add(200 * time.Millisecond)
+	after, err := Open(dir, WithCacheDir(cacheBase), WithClock(func() time.Time { return now }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer after.Close()
+	if opens := after.SourceOpens(); opens != 0 {
+		t.Fatalf("after failed scan opens = %d, want 0", opens)
+	}
+	if !after.CatalogUpdated().Equal(t1) {
+		t.Fatalf("CatalogUpdated after failed scan = %v, want %v", after.CatalogUpdated(), t1)
+	}
+	if books := after.List(); len(books) != 0 {
+		t.Fatalf("books after failed scan = %+v", books)
+	}
+}
+
+func TestCacheVersionMismatchRebuilds(t *testing.T) {
+	dir := t.TempDir()
+	cacheBase := filepath.Join(t.TempDir(), "cache")
+	t1 := time.Date(2024, 12, 3, 0, 0, 0, 0, time.UTC)
+	now := t1
+	writeInternalBook(t, dir, "book.epub", epubtest.Book{Title: "Versioned"})
+
+	first, err := Open(dir, WithCacheDir(cacheBase), WithClock(func() time.Time { return now }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.Close()
+
+	db := openTestDB(t, dir, cacheBase)
+	if _, err := db.Exec("PRAGMA user_version = 999"); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	now = t1.Add(100 * time.Millisecond)
+	second, err := Open(dir, WithCacheDir(cacheBase), WithClock(func() time.Time { return now }))
+	if err != nil {
+		t.Fatalf("open after schema mismatch: %v", err)
+	}
+	if opens := second.SourceOpens(); opens != 1 {
+		t.Fatalf("schema rebuild opens = %d, want 1", opens)
+	}
+	if !second.CatalogUpdated().Equal(now) {
+		t.Fatalf("schema rebuild CatalogUpdated = %v, want %v", second.CatalogUpdated(), now)
+	}
+	if books := second.List(); len(books) != 1 || books[0].Title != "Versioned" {
+		t.Fatalf("books after schema rebuild = %+v", books)
+	}
+	second.Close()
+
+	db = openTestDB(t, dir, cacheBase)
+	var userVersion int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&userVersion); err != nil {
+		t.Fatal(err)
+	}
+	if userVersion != cacheSchemaVersion {
+		t.Fatalf("rebuilt user_version = %d", userVersion)
+	}
+	if _, err := db.Exec("UPDATE cache_meta SET meta_value = '999' WHERE meta_key = 'extractor_version'"); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	now = t1.Add(200 * time.Millisecond)
+	third, err := Open(dir, WithCacheDir(cacheBase), WithClock(func() time.Time { return now }))
+	if err != nil {
+		t.Fatalf("open after extractor mismatch: %v", err)
+	}
+	if opens := third.SourceOpens(); opens != 1 {
+		t.Fatalf("extractor rebuild opens = %d, want 1", opens)
+	}
+	if !third.CatalogUpdated().Equal(now) {
+		t.Fatalf("extractor rebuild CatalogUpdated = %v, want %v", third.CatalogUpdated(), now)
+	}
+	third.Close()
+
+	db = openTestDB(t, dir, cacheBase)
+	var extractor string
+	if err := db.QueryRow("SELECT meta_value FROM cache_meta WHERE meta_key = 'extractor_version'").Scan(&extractor); err != nil {
+		t.Fatal(err)
+	}
+	if extractor != "1" {
+		t.Fatalf("rebuilt extractor_version = %q", extractor)
+	}
+}
+
+func TestGenerationCommitRollbackPreservesCurrent(t *testing.T) {
+	dir := t.TempDir()
+	cacheBase := filepath.Join(t.TempDir(), "cache")
+	t1 := time.Date(2024, 12, 4, 0, 0, 0, 0, time.UTC)
+	now := t1
+	initial, err := Open(dir, WithCacheDir(cacheBase), WithClock(func() time.Time { return now }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := initial.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	paths, err := resolveCachePaths(dir, cacheBase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := openCacheStore(paths.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t2 := t1.Add(time.Hour)
+	makeEntry := func(name string) entry {
+		pub := Publication{
+			ID: "urn:colophon:edition:forced-rollback", Title: "Rollback", Filename: name,
+			MediaType: EPUBMediaType, Modified: t2, Added: t2, Updated: t2,
+		}
+		return entry{
+			pub:    pub,
+			source: sourceRef{name: name, size: 1, modTime: t2, digest: [32]byte{1}},
+		}
+	}
+	_, err = store.commitGeneration(generationData{
+		catalogUpdated: t2,
+		committed:      t2,
+		rootIdentity:   fileIdentityValue{Device: 1, Inode: 1, Known: true},
+		entries:        []entry{makeEntry("a.epub"), makeEntry("b.epub")},
+	})
+	if err == nil {
+		t.Fatal("commit succeeded despite a duplicate primary key")
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	db := openTestDB(t, dir, cacheBase)
+	if got := queryCount(t, db, "SELECT count(*) FROM generations"); got != 1 {
+		t.Fatalf("rolled-back transaction left %d generations", got)
+	}
+	if got := queryCount(t, db, "SELECT count(*) FROM editions"); got != 0 {
+		t.Fatalf("rolled-back transaction left %d editions", got)
+	}
+	var updated int64
+	if err := db.QueryRow("SELECT catalog_updated_ns FROM generations").Scan(&updated); err != nil {
+		t.Fatal(err)
+	}
+	if updated != t1.UnixNano() {
+		t.Fatalf("rolled-back transaction changed timestamp to %d", updated)
+	}
+	db.Close()
+
+	now = t1.Add(2 * time.Hour)
+	after, err := Open(dir, WithCacheDir(cacheBase), WithClock(func() time.Time { return now }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer after.Close()
+	if !after.CatalogUpdated().Equal(t1) {
+		t.Fatalf("CatalogUpdated after rollback = %v, want %v", after.CatalogUpdated(), t1)
+	}
+}

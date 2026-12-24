@@ -557,7 +557,7 @@ func TestFeedOrderingByTitleThenID(t *testing.T) {
 
 func startServer(t *testing.T, dir string) (*httptest.Server, *library.Library) {
 	t.Helper()
-	lib, err := library.Open(dir)
+	lib, err := library.Open(dir, library.WithCacheDir(filepath.Join(t.TempDir(), "cache")))
 	if err != nil {
 		t.Fatal(err)
 	}

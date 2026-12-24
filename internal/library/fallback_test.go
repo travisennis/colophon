@@ -70,7 +70,7 @@ func TestOpenSourceDigestFallbackDetectsSameSizeEdit(t *testing.T) {
 
 func openLibrary(t *testing.T, dir string) *Library {
 	t.Helper()
-	lib, err := Open(dir)
+	lib, err := Open(dir, WithCacheDir(filepath.Join(t.TempDir(), "cache")))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -18,13 +18,13 @@ Root Go module, directory check, explicit listen address, graceful shutdown and 
 
 **Done when** fixtures cover a decoy OPF, split title and subtitle, translator, multiple identifiers, publisher, incomplete date, omnibus, conflicting series, decimal position, unnumbered series and multiple renditions. Verify emitted XML and search inputs, including a title absent from the filename. Distinguish a warning from a fatal package error in diagnostics.
 
-## [ ] 03 · Restart without rereading the library
+## [x] 03 · Restart without rereading the library
 
 **Requires 02.** Qualify the pure-Go SQLite dependency on Linux amd64/arm64 and macOS. Record stripped size, build time and license. Move the startup list to the private cache. Add schema versions, source fingerprints, normalized tables, edition identity and a transactional generation. Implement a disposable cache reset with explicit scope. Keep source opens countable in tests.
 
 **Done when** a second startup opens zero unchanged EPUB contents. Verify one-file replacement, duplicate copies, unambiguous rename, changed primary ID, deletion, corrupt cache recovery and cache loss without source changes. A clean rebuild preserves bibliographic results. Document identity and added-date limits.
 
-Add these regression tests across restarts with the same cache.
+See [SQLite qualification](sqlite.md) for the build and startup measurements. Regression tests cover these cases across restarts with the same cache.
 
 - **Stable duplicate identity.** Index one book and save its Atom ID and acquisition URL. Add a byte-identical copy whose filename sorts before the original. Both entries must have distinct IDs and working URLs. The original must retain its ID and URL when the copy appears and after it is removed. Removing the original instead must preserve the surviving copy's identity. Reject duplicate public IDs before publishing a generation.
 - **Feed freshness.** Persist the committed catalog change time independently of file modification times. Verify that the root feed, its All Books entry and the acquisition feed advance their serialized Atom `updated` values when adding or removing an older book, deleting the newest book and deleting the last book. An initially empty library gets a real creation time. Unchanged restarts and failed scans keep the previous timestamp. Use a controlled clock to cover successive changes within one second.

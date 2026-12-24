@@ -23,7 +23,8 @@ func TestOpenBuildsImmutableSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lib := openLibrary(t, dir)
+	cacheBase := filepath.Join(t.TempDir(), "cache")
+	lib := openLibraryWithCache(t, dir, cacheBase)
 	if warnings := lib.Warnings(); len(warnings) != 0 {
 		t.Fatalf("warnings = %v", warnings)
 	}
@@ -73,14 +74,13 @@ func TestOpenBuildsImmutableSnapshot(t *testing.T) {
 		t.Fatal("source bytes differ from fixture")
 	}
 
-	// Reopening the same directory derives the same public ID.
-	reopened, err := library.Open(dir)
-	if err != nil {
+	// Reopening the same directory with the same cache derives the same public ID.
+	if err := lib.Close(); err != nil {
 		t.Fatal(err)
 	}
-	defer reopened.Close()
+	reopened := openLibraryWithCache(t, dir, cacheBase)
 	if _, ok := reopened.Get(book.ID); !ok {
-		t.Fatalf("ID %q not stable across reopen", book.ID)
+		t.Fatalf("ID %q not stable across warm reopen", book.ID)
 	}
 }
 
@@ -152,7 +152,8 @@ func TestDuplicateCopiesGetDistinctStableIDs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	lib := openLibrary(t, dir)
+	cacheBase := filepath.Join(t.TempDir(), "cache")
+	lib := openLibraryWithCache(t, dir, cacheBase)
 	books := lib.List()
 	if len(books) != 2 {
 		t.Fatalf("books = %d", len(books))
@@ -161,11 +162,10 @@ func TestDuplicateCopiesGetDistinctStableIDs(t *testing.T) {
 		t.Fatalf("duplicate IDs: %q", books[0].ID)
 	}
 	ids := map[string]string{books[0].Filename: books[0].ID, books[1].Filename: books[1].ID}
-	reopened, err := library.Open(dir)
-	if err != nil {
+	if err := lib.Close(); err != nil {
 		t.Fatal(err)
 	}
-	defer reopened.Close()
+	reopened := openLibraryWithCache(t, dir, cacheBase)
 	for _, book := range reopened.List() {
 		if ids[book.Filename] != book.ID {
 			t.Fatalf("ID for %q changed: %q -> %q", book.Filename, ids[book.Filename], book.ID)
@@ -290,7 +290,13 @@ func writeBook(t *testing.T, dir, name string, book epubtest.Book) []byte {
 
 func openLibrary(t *testing.T, dir string) *library.Library {
 	t.Helper()
-	lib, err := library.Open(dir)
+	return openLibraryWithCache(t, dir, filepath.Join(t.TempDir(), "cache"))
+}
+
+func openLibraryWithCache(t *testing.T, dir, cacheBase string, opts ...library.Option) *library.Library {
+	t.Helper()
+	options := append([]library.Option{library.WithCacheDir(cacheBase)}, opts...)
+	lib, err := library.Open(dir, options...)
 	if err != nil {
 		t.Fatal(err)
 	}

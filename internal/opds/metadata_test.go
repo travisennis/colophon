@@ -69,7 +69,7 @@ func TestBooksFeedEmitsBibliographicMetadata(t *testing.T) {
 		},
 		Description: "Tom & friends",
 	}
-	data, err := opds.Books([]library.Publication{publication})
+	data, err := opds.Books([]library.Publication{publication}, time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +187,7 @@ func TestBooksFeedPublishedOnlyForReliableTimestamp(t *testing.T) {
 				ID:              "urn:colophon:edition:date",
 				Title:           "Dated",
 				PublicationDate: tc.date,
-			}})
+			}}, time.Time{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -222,7 +222,7 @@ func TestBooksFeedUnknownAuthorFallbackWithContributors(t *testing.T) {
 			Name: "Mira T.",
 			Role: "trl",
 		}},
-	}})
+	}}, time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,27 +1,20 @@
-// Package library owns the scanned book list and verified access to source
-// files. The snapshot built by Open is immutable for the lifetime of the
-// Library.
+// Package library owns the scanned book list, verified access to source
+// files, and the private cache that backs warm startups. The snapshot exposed
+// by a Library is immutable for its lifetime.
 package library
 
 import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/travisennis/colophon/internal/epub"
-)
-
-// Errors returned by Library lookups and source opens.
-var (
-	ErrNotFound    = errors.New("book not found")
-	ErrUnavailable = errors.New("book unavailable")
 )
 
 const (
@@ -42,6 +35,13 @@ type Publication struct {
 	Size          int64
 	MediaType     string
 	TitleFallback bool
+
+	// Added is the observed first-seen time for this edition in this cache.
+	// Updated is the edition's actual catalog change time. Both are persisted
+	// with the generation and reset when the cache is rebuilt.
+	Added   time.Time
+	Updated time.Time
+	Stale   bool
 
 	Titles                 []epub.Title
 	Contributors           []string
@@ -78,10 +78,16 @@ type Warning struct {
 
 // Library is an immutable snapshot of the EPUBs in one root directory.
 type Library struct {
-	root     *os.Root
-	books    []entry
-	byID     map[string]int
-	warnings []Warning
+	root           *os.Root
+	books          []entry
+	byID           map[string]int
+	warnings       []Warning
+	catalogUpdated time.Time
+	generation     int64
+	cache          *cacheStore
+	lock           *cacheLock
+	config         openConfig
+	sourceOpens    atomic.Int64
 }
 
 type entry struct {
@@ -89,9 +95,15 @@ type entry struct {
 	source sourceRef
 }
 
+type fileIdentityValue struct {
+	Device uint64
+	Inode  uint64
+	Known  bool
+}
+
 type sourceRef struct {
 	name        string
-	info        os.FileInfo
+	identity    fileIdentityValue
 	size        int64
 	modTime     time.Time
 	changeTime  time.Time
@@ -116,259 +128,49 @@ func (s *Source) Close() error {
 	return s.File.Close()
 }
 
-// Open resolves dir once and builds the startup snapshot.
-func Open(dir string) (*Library, error) {
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return nil, err
-	}
-	l := &Library{root: root, byID: make(map[string]int)}
-	if err := l.scan(); err != nil {
-		root.Close()
-		return nil, err
-	}
-	return l, nil
-}
-
-// Close releases the root directory handle.
+// Close releases the root handle, cache database and cache writer lock.
 func (l *Library) Close() error {
-	if l == nil || l.root == nil {
+	if l == nil {
 		return nil
 	}
-	return l.root.Close()
+	var first error
+	if l.cache != nil {
+		if err := l.cache.Close(); err != nil {
+			first = err
+		}
+		l.cache = nil
+	}
+	if l.lock != nil {
+		if err := l.lock.Close(); err != nil && first == nil {
+			first = err
+		}
+		l.lock = nil
+	}
+	if l.root != nil {
+		if err := l.root.Close(); err != nil && first == nil {
+			first = err
+		}
+		l.root = nil
+	}
+	return first
 }
 
-type candidate struct {
-	name          string
-	info          os.FileInfo
-	size          int64
-	modTime       time.Time
-	changeTime    time.Time
-	changeKnown   bool
-	digest        [32]byte
-	pub           epub.Publication
-	titleFallback bool
-	warnings      []string
+// CatalogUpdated returns the persisted committed catalog change time.
+func (l *Library) CatalogUpdated() time.Time {
+	if l == nil {
+		return time.Time{}
+	}
+	return l.catalogUpdated
 }
 
-var errSkipped = errors.New("not a regular file")
-
-func candidateNames(root *os.Root) ([]string, error) {
-	dir, err := root.Open(".")
-	if err != nil {
-		return nil, err
+// SourceOpens reports how many EPUB source contents this Library has opened,
+// including startup reconciliation and verified downloads. A warm startup for
+// unchanged files performs zero opens.
+func (l *Library) SourceOpens() int64 {
+	if l == nil {
+		return 0
 	}
-	entries, err := dir.ReadDir(-1)
-	dir.Close()
-	if err != nil {
-		return nil, err
-	}
-	var names []string
-	for _, entry := range entries {
-		name := entry.Name()
-		if strings.HasPrefix(name, ".") {
-			continue
-		}
-		if !strings.EqualFold(filepath.Ext(name), ".epub") {
-			continue
-		}
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return names, nil
-}
-
-func (l *Library) scan() error {
-	names, err := candidateNames(l.root)
-	if err != nil {
-		return err
-	}
-
-	var candidates []candidate
-	for _, name := range names {
-		c, warnings, err := inspectCandidate(l.root, name)
-		if errors.Is(err, errSkipped) {
-			continue
-		}
-		if err != nil {
-			l.warnings = append(l.warnings, Warning{Name: name, Message: err.Error()})
-			continue
-		}
-		c.warnings = append([]string(nil), warnings...)
-		for _, message := range warnings {
-			l.warnings = append(l.warnings, Warning{Name: name, Message: message})
-		}
-		candidates = append(candidates, c)
-	}
-
-	counts := make(map[[32]byte]int, len(candidates))
-	for _, c := range candidates {
-		counts[c.digest]++
-	}
-	books := make([]entry, 0, len(candidates))
-	for _, c := range candidates {
-		id := editionID(c.digest, c.name, counts[c.digest] > 1)
-		if _, exists := l.byID[id]; exists {
-			return fmt.Errorf("duplicate edition identifier for %q", c.name)
-		}
-		pub := libraryPublication(c, id)
-		books = append(books, entry{
-			pub: pub,
-			source: sourceRef{
-				name:        c.name,
-				info:        c.info,
-				size:        c.size,
-				modTime:     c.modTime,
-				changeTime:  c.changeTime,
-				changeKnown: c.changeKnown,
-				digest:      c.digest,
-			},
-		})
-	}
-	sort.Slice(books, func(i, j int) bool {
-		ti := books[i].pub.TitleSort
-		tj := books[j].pub.TitleSort
-		if ti != tj {
-			return ti < tj
-		}
-		return books[i].pub.ID < books[j].pub.ID
-	})
-	for i := range books {
-		l.byID[books[i].pub.ID] = i
-	}
-	l.books = books
-	return nil
-}
-
-func libraryPublication(c candidate, id string) Publication {
-	pub := Publication{
-		ID:                     id,
-		Title:                  c.pub.Title,
-		Creators:               append([]string(nil), c.pub.Creators...),
-		Modified:               c.modTime,
-		Filename:               c.name,
-		Size:                   c.size,
-		MediaType:              EPUBMediaType,
-		TitleFallback:          c.titleFallback,
-		Titles:                 cloneTitles(c.pub.Titles),
-		Contributors:           append([]string(nil), c.pub.Contributors...),
-		People:                 clonePeople(c.pub.People),
-		Dates:                  append([]epub.Date(nil), c.pub.Dates...),
-		PublicationDate:        cloneDatePointer(c.pub.PublicationDate),
-		Identifiers:            append([]epub.Identifier(nil), c.pub.Identifiers...),
-		PrimaryIdentifier:      c.pub.PrimaryIdentifier,
-		WorkReferences:         append([]string(nil), c.pub.WorkReferences...),
-		Series:                 append([]epub.Series(nil), c.pub.Series...),
-		Publisher:              c.pub.Publisher,
-		Publishers:             append([]string(nil), c.pub.Publishers...),
-		Language:               c.pub.Language,
-		Languages:              append([]string(nil), c.pub.Languages...),
-		Rights:                 append([]string(nil), c.pub.Rights...),
-		Subjects:               append([]string(nil), c.pub.Subjects...),
-		Description:            c.pub.Description,
-		Descriptions:           append([]string(nil), c.pub.Descriptions...),
-		Cover:                  cloneCover(c.pub.Cover),
-		PackageVersion:         c.pub.PackageVersion,
-		PackageModified:        c.pub.PackageModified,
-		PackageModifiedTime:    c.pub.PackageModifiedTime,
-		HasPackageModifiedTime: c.pub.HasPackageModifiedTime,
-		Warnings:               append([]string(nil), c.warnings...),
-	}
-	if !c.titleFallback && c.pub.TitleSort != "" {
-		pub.TitleSort = NormalizeText(c.pub.TitleSort)
-	}
-	if pub.TitleSort == "" {
-		pub.TitleSort = NormalizeText(pub.Title)
-	}
-	pub.Search = buildSearchInputs(&pub)
-	return pub
-}
-
-func inspectCandidate(root *os.Root, name string) (candidate, []string, error) {
-	lstat, err := root.Lstat(name)
-	if err != nil {
-		return candidate{}, nil, err
-	}
-	if !lstat.Mode().IsRegular() {
-		return candidate{}, nil, errSkipped
-	}
-	f, err := openNoFollow(root, name)
-	if err != nil {
-		return candidate{}, nil, err
-	}
-	defer f.Close()
-
-	info, err := f.Stat()
-	if err != nil {
-		return candidate{}, nil, err
-	}
-	if !info.Mode().IsRegular() || !os.SameFile(lstat, info) {
-		return candidate{}, nil, errors.New("file changed during scan")
-	}
-	size := info.Size()
-	changeTime, changeKnown := fileChangeTime(info)
-
-	hasher := sha256.New()
-	if _, err := io.Copy(hasher, f); err != nil {
-		return candidate{}, nil, err
-	}
-	var digest [32]byte
-	copy(digest[:], hasher.Sum(nil))
-
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return candidate{}, nil, err
-	}
-	pub, warnings, err := epub.Read(f, size)
-	if err != nil {
-		return candidate{}, nil, err
-	}
-
-	after, err := f.Stat()
-	if err != nil {
-		return candidate{}, nil, err
-	}
-	afterChange, afterChangeKnown := fileChangeTime(after)
-	if after.Size() != size || !after.ModTime().Equal(info.ModTime()) || !os.SameFile(info, after) ||
-		afterChangeKnown != changeKnown || (changeKnown && !afterChange.Equal(changeTime)) {
-		return candidate{}, nil, errors.New("file changed during scan")
-	}
-
-	titleFallback := false
-	if pub.Title == "" {
-		titleFallback = true
-		pub.Title = fallbackTitle(name)
-		warnings = append(warnings, "missing title; using filename")
-	}
-	return candidate{
-		name:          name,
-		info:          info,
-		size:          size,
-		modTime:       info.ModTime(),
-		changeTime:    changeTime,
-		changeKnown:   changeKnown,
-		digest:        digest,
-		pub:           pub,
-		titleFallback: titleFallback,
-	}, warnings, nil
-}
-
-// editionID derives the opaque public edition identifier from the content
-// digest. Identical copies are disambiguated by relative filename.
-func editionID(digest [32]byte, name string, duplicate bool) string {
-	id := editionPrefix + hex.EncodeToString(digest[:16])
-	if duplicate {
-		nameDigest := sha256.Sum256([]byte(name))
-		id += "-" + hex.EncodeToString(nameDigest[:4])
-	}
-	return id
-}
-
-func fallbackTitle(name string) string {
-	title := strings.TrimSuffix(name, filepath.Ext(name))
-	if title == "" {
-		return name
-	}
-	return title
+	return l.sourceOpens.Load()
 }
 
 // List returns the snapshot in deterministic title then ID order.
@@ -487,6 +289,7 @@ func (l *Library) OpenSource(id string) (*Source, error) {
 		return nil, ErrUnavailable
 	}
 
+	l.sourceOpens.Add(1)
 	f, err := openNoFollow(l.root, src.name)
 	if err != nil {
 		return nil, ErrUnavailable
@@ -518,9 +321,15 @@ func (l *Library) OpenSource(id string) (*Source, error) {
 }
 
 func sourceMatches(src sourceRef, info os.FileInfo) bool {
-	if !info.Mode().IsRegular() || !os.SameFile(src.info, info) ||
+	if !info.Mode().IsRegular() ||
 		info.Size() != src.size || !info.ModTime().Equal(src.modTime) {
 		return false
+	}
+	currentID := fileIdentity(info)
+	if src.identity.Known {
+		if !currentID.Known || currentID != src.identity {
+			return false
+		}
 	}
 	if src.changeKnown {
 		changeTime, ok := fileChangeTime(info)
@@ -555,12 +364,26 @@ func verifySourceDigest(f *os.File, src sourceRef) error {
 	if err != nil {
 		return err
 	}
-	if !after.Mode().IsRegular() || !os.SameFile(src.info, after) ||
+	if !after.Mode().IsRegular() ||
 		after.Size() != src.size || !after.ModTime().Equal(src.modTime) {
 		return errors.New("source changed during verification")
+	}
+	afterID := fileIdentity(after)
+	if src.identity.Known {
+		if !afterID.Known || afterID != src.identity {
+			return errors.New("source identity changed during verification")
+		}
 	}
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
 	return nil
+}
+
+func fallbackTitle(name string) string {
+	title := strings.TrimSuffix(name, filepath.Ext(name))
+	if title == "" {
+		return name
+	}
+	return title
 }

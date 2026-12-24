@@ -31,8 +31,10 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("colophon", flag.ContinueOnError)
 	flags.SetOutput(out)
 	addr := flags.String("listen", "127.0.0.1:8766", "HTTP listen address")
+	cacheDir := flags.String("cache-dir", "", "base directory for private per-root caches (default: OS user cache)")
 	check := flags.Bool("check", false, "inspect EPUB metadata and report diagnostics")
 	jsonOut := flags.Bool("json", false, "emit -check diagnostics as JSON")
+	resetCache := flags.Bool("reset-cache", false, "remove this library's private cache and exit")
 	flags.Usage = func() { fmt.Fprintln(out, "Usage: colophon [flags] DIRECTORY"); flags.PrintDefaults() }
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -43,6 +45,16 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	dir := flags.Arg(0)
 	if *jsonOut && !*check {
 		return errors.New("-json requires -check")
+	}
+	if *resetCache && *check {
+		return errors.New("-reset-cache cannot be combined with -check")
+	}
+	if *resetCache {
+		if err := library.ResetCache(dir, *cacheDir); err != nil {
+			return err
+		}
+		fmt.Fprintln(out, "Cache reset.")
+		return nil
 	}
 	if *check {
 		report, err := library.Check(dir)
@@ -59,7 +71,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return nil
 	}
 
-	lib, err := library.Open(dir)
+	lib, err := library.Open(dir, library.WithCacheDir(*cacheDir))
 	if err != nil {
 		return err
 	}
