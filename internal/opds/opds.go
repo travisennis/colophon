@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/travisennis/colophon/internal/epub"
 	"github.com/travisennis/colophon/internal/library"
 )
 
@@ -56,11 +57,22 @@ type textXML struct {
 }
 
 type entryXML struct {
-	Title   string      `xml:"title"`
-	ID      string      `xml:"id"`
-	Updated string      `xml:"updated"`
-	Authors []authorXML `xml:"author,omitempty"`
-	Content *textXML    `xml:"content,omitempty"`
+	Title        string      `xml:"title"`
+	ID           string      `xml:"id"`
+	Updated      string      `xml:"updated"`
+	Published    string      `xml:"published,omitempty"`
+	Authors      []authorXML `xml:"author,omitempty"`
+	Contributors []authorXML `xml:"contributor,omitempty"`
+
+	Issued      string   `xml:"http://purl.org/dc/terms/ issued,omitempty"`
+	Languages   []string `xml:"http://purl.org/dc/terms/ language,omitempty"`
+	Publishers  []string `xml:"http://purl.org/dc/terms/ publisher,omitempty"`
+	Identifiers []string `xml:"http://purl.org/dc/terms/ identifier,omitempty"`
+	Subjects    []string `xml:"http://purl.org/dc/terms/ subject,omitempty"`
+	Rights      []string `xml:"http://purl.org/dc/terms/ rights,omitempty"`
+
+	Summary *textXML `xml:"summary,omitempty"`
+	Content *textXML `xml:"content,omitempty"`
 
 	Links []linkXML `xml:"link"`
 }
@@ -119,12 +131,23 @@ func bookEntry(book library.Publication) entryXML {
 	for _, creator := range book.Creators {
 		authors = append(authors, authorXML{Name: creator})
 	}
-	return entryXML{
-		Title:   book.Title,
-		ID:      book.ID,
-		Updated: formatTime(book.Modified),
-		Authors: authors,
-		Content: &textXML{Type: "text", Text: bookDescription(book)},
+	contributors := make([]authorXML, 0, len(book.Contributors))
+	for _, contributor := range book.Contributors {
+		contributors = append(contributors, authorXML{Name: contributor})
+	}
+	entry := entryXML{
+		Title:        book.Title,
+		ID:           book.ID,
+		Updated:      formatTime(book.Modified),
+		Authors:      authors,
+		Contributors: contributors,
+		Issued:       bibliographicDate(book),
+		Languages:    languagesOf(book),
+		Publishers:   publishersOf(book),
+		Identifiers:  identifiersOf(book),
+		Subjects:     append([]string(nil), book.Subjects...),
+		Rights:       append([]string(nil), book.Rights...),
+		Content:      &textXML{Type: "text", Text: bookDescription(book)},
 		Links: []linkXML{{
 			Rel:    AcquisitionRelation,
 			Href:   downloadHref(book.ID),
@@ -132,13 +155,109 @@ func bookEntry(book library.Publication) entryXML {
 			Length: book.Size,
 		}},
 	}
+	if book.PublicationDate != nil && book.PublicationDate.HasInstant {
+		entry.Published = book.PublicationDate.Instant.UTC().Format(time.RFC3339)
+	}
+	if strings.TrimSpace(book.Description) != "" {
+		entry.Summary = &textXML{Type: "text", Text: book.Description}
+	}
+	return entry
+}
+
+func bibliographicDate(book library.Publication) string {
+	if book.PublicationDate == nil {
+		return ""
+	}
+	return book.PublicationDate.Format()
+}
+
+func languagesOf(book library.Publication) []string {
+	if len(book.Languages) > 0 {
+		return append([]string(nil), book.Languages...)
+	}
+	if book.Language != "" {
+		return []string{book.Language}
+	}
+	return nil
+}
+
+func publishersOf(book library.Publication) []string {
+	if len(book.Publishers) > 0 {
+		return append([]string(nil), book.Publishers...)
+	}
+	if book.Publisher != "" {
+		return []string{book.Publisher}
+	}
+	return nil
+}
+
+func identifiersOf(book library.Publication) []string {
+	if len(book.Identifiers) > 0 {
+		out := make([]string, 0, len(book.Identifiers))
+		for _, identifier := range book.Identifiers {
+			if identifier.Value != "" {
+				out = append(out, identifier.Value)
+			}
+		}
+		return out
+	}
+	if book.PrimaryIdentifier != "" {
+		return []string{book.PrimaryIdentifier}
+	}
+	return nil
 }
 
 func bookDescription(book library.Publication) string {
+	var parts []string
 	if len(book.Creators) > 0 {
-		return "by " + strings.Join(book.Creators, ", ")
+		parts = append(parts, "by "+strings.Join(book.Creators, ", "))
+	} else {
+		parts = append(parts, "by unknown author")
 	}
-	return "by unknown author"
+	usedPeople := false
+	for _, person := range book.People {
+		if person.Kind != epub.PersonContributor {
+			continue
+		}
+		usedPeople = true
+		parts = append(parts, contributorPhrase(person))
+	}
+	if !usedPeople && len(book.Contributors) > 0 {
+		parts = append(parts, "contributors: "+strings.Join(book.Contributors, ", "))
+	}
+	for _, membership := range book.Series {
+		kind := membership.Type
+		if kind == "" {
+			kind = "series"
+		}
+		text := kind + ": " + membership.Name
+		if membership.PositionRaw != "" {
+			text += " #" + membership.PositionRaw
+		}
+		parts = append(parts, text)
+	}
+	return strings.Join(parts, "; ")
+}
+
+func contributorPhrase(person epub.Person) string {
+	switch person.RoleLabel() {
+	case "translator":
+		return "translated by " + person.Name
+	case "editor":
+		return "edited by " + person.Name
+	case "illustrator":
+		return "illustrated by " + person.Name
+	case "composer":
+		return "composed by " + person.Name
+	case "narrator":
+		return "narrated by " + person.Name
+	case "author of introduction":
+		return "introduction by " + person.Name
+	case "", "contributor":
+		return "with " + person.Name
+	default:
+		return person.RoleLabel() + " " + person.Name
+	}
 }
 
 func downloadHref(id string) string {

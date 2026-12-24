@@ -30,7 +30,9 @@ const (
 	editionPrefix = "urn:colophon:edition:"
 )
 
-// Publication is one edition in the library snapshot.
+// Publication is one edition in the library snapshot. The first fields are
+// display values; the structured fields preserve the ordered source metadata
+// and normalized search inputs.
 type Publication struct {
 	ID            string
 	Title         string
@@ -40,6 +42,32 @@ type Publication struct {
 	Size          int64
 	MediaType     string
 	TitleFallback bool
+
+	Titles                 []epub.Title
+	Contributors           []string
+	People                 []epub.Person
+	Dates                  []epub.Date
+	PublicationDate        *epub.Date
+	Identifiers            []epub.Identifier
+	PrimaryIdentifier      string
+	WorkReferences         []string
+	Series                 []epub.Series
+	Publisher              string
+	Publishers             []string
+	Language               string
+	Languages              []string
+	Rights                 []string
+	Subjects               []string
+	Description            string
+	Descriptions           []string
+	Cover                  *epub.Cover
+	PackageVersion         string
+	PackageModified        string
+	PackageModifiedTime    time.Time
+	HasPackageModifiedTime bool
+	TitleSort              string
+	Search                 SearchInputs
+	Warnings               []string
 }
 
 // Warning describes a recoverable problem found while building the snapshot.
@@ -120,24 +148,24 @@ type candidate struct {
 	digest        [32]byte
 	pub           epub.Publication
 	titleFallback bool
+	warnings      []string
 }
 
 var errSkipped = errors.New("not a regular file")
 
-func (l *Library) scan() error {
-	dir, err := l.root.Open(".")
+func candidateNames(root *os.Root) ([]string, error) {
+	dir, err := root.Open(".")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	entries, err := dir.ReadDir(-1)
 	dir.Close()
 	if err != nil {
-		return err
+		return nil, err
 	}
-
 	var names []string
-	for _, e := range entries {
-		name := e.Name()
+	for _, entry := range entries {
+		name := entry.Name()
 		if strings.HasPrefix(name, ".") {
 			continue
 		}
@@ -147,10 +175,18 @@ func (l *Library) scan() error {
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	return names, nil
+}
+
+func (l *Library) scan() error {
+	names, err := candidateNames(l.root)
+	if err != nil {
+		return err
+	}
 
 	var candidates []candidate
 	for _, name := range names {
-		c, warnings, err := l.inspect(name)
+		c, warnings, err := inspectCandidate(l.root, name)
 		if errors.Is(err, errSkipped) {
 			continue
 		}
@@ -158,6 +194,7 @@ func (l *Library) scan() error {
 			l.warnings = append(l.warnings, Warning{Name: name, Message: err.Error()})
 			continue
 		}
+		c.warnings = append([]string(nil), warnings...)
 		for _, message := range warnings {
 			l.warnings = append(l.warnings, Warning{Name: name, Message: message})
 		}
@@ -174,16 +211,7 @@ func (l *Library) scan() error {
 		if _, exists := l.byID[id]; exists {
 			return fmt.Errorf("duplicate edition identifier for %q", c.name)
 		}
-		pub := Publication{
-			ID:            id,
-			Title:         c.pub.Title,
-			Creators:      append([]string(nil), c.pub.Creators...),
-			Modified:      c.modTime,
-			Filename:      c.name,
-			Size:          c.size,
-			MediaType:     EPUBMediaType,
-			TitleFallback: c.titleFallback,
-		}
+		pub := libraryPublication(c, id)
 		books = append(books, entry{
 			pub: pub,
 			source: sourceRef{
@@ -198,8 +226,8 @@ func (l *Library) scan() error {
 		})
 	}
 	sort.Slice(books, func(i, j int) bool {
-		ti := strings.ToLower(books[i].pub.Title)
-		tj := strings.ToLower(books[j].pub.Title)
+		ti := books[i].pub.TitleSort
+		tj := books[j].pub.TitleSort
 		if ti != tj {
 			return ti < tj
 		}
@@ -212,15 +240,59 @@ func (l *Library) scan() error {
 	return nil
 }
 
-func (l *Library) inspect(name string) (candidate, []string, error) {
-	lstat, err := l.root.Lstat(name)
+func libraryPublication(c candidate, id string) Publication {
+	pub := Publication{
+		ID:                     id,
+		Title:                  c.pub.Title,
+		Creators:               append([]string(nil), c.pub.Creators...),
+		Modified:               c.modTime,
+		Filename:               c.name,
+		Size:                   c.size,
+		MediaType:              EPUBMediaType,
+		TitleFallback:          c.titleFallback,
+		Titles:                 cloneTitles(c.pub.Titles),
+		Contributors:           append([]string(nil), c.pub.Contributors...),
+		People:                 clonePeople(c.pub.People),
+		Dates:                  append([]epub.Date(nil), c.pub.Dates...),
+		PublicationDate:        cloneDatePointer(c.pub.PublicationDate),
+		Identifiers:            append([]epub.Identifier(nil), c.pub.Identifiers...),
+		PrimaryIdentifier:      c.pub.PrimaryIdentifier,
+		WorkReferences:         append([]string(nil), c.pub.WorkReferences...),
+		Series:                 append([]epub.Series(nil), c.pub.Series...),
+		Publisher:              c.pub.Publisher,
+		Publishers:             append([]string(nil), c.pub.Publishers...),
+		Language:               c.pub.Language,
+		Languages:              append([]string(nil), c.pub.Languages...),
+		Rights:                 append([]string(nil), c.pub.Rights...),
+		Subjects:               append([]string(nil), c.pub.Subjects...),
+		Description:            c.pub.Description,
+		Descriptions:           append([]string(nil), c.pub.Descriptions...),
+		Cover:                  cloneCover(c.pub.Cover),
+		PackageVersion:         c.pub.PackageVersion,
+		PackageModified:        c.pub.PackageModified,
+		PackageModifiedTime:    c.pub.PackageModifiedTime,
+		HasPackageModifiedTime: c.pub.HasPackageModifiedTime,
+		Warnings:               append([]string(nil), c.warnings...),
+	}
+	if !c.titleFallback && c.pub.TitleSort != "" {
+		pub.TitleSort = NormalizeText(c.pub.TitleSort)
+	}
+	if pub.TitleSort == "" {
+		pub.TitleSort = NormalizeText(pub.Title)
+	}
+	pub.Search = buildSearchInputs(&pub)
+	return pub
+}
+
+func inspectCandidate(root *os.Root, name string) (candidate, []string, error) {
+	lstat, err := root.Lstat(name)
 	if err != nil {
 		return candidate{}, nil, err
 	}
 	if !lstat.Mode().IsRegular() {
 		return candidate{}, nil, errSkipped
 	}
-	f, err := openNoFollow(l.root, name)
+	f, err := openNoFollow(root, name)
 	if err != nil {
 		return candidate{}, nil, err
 	}
@@ -324,7 +396,75 @@ func (l *Library) Warnings() []Warning {
 
 func clonePublication(p Publication) Publication {
 	p.Creators = append([]string(nil), p.Creators...)
+	p.Titles = cloneTitles(p.Titles)
+	p.Contributors = append([]string(nil), p.Contributors...)
+	p.People = clonePeople(p.People)
+	p.Dates = append([]epub.Date(nil), p.Dates...)
+	p.PublicationDate = cloneDatePointer(p.PublicationDate)
+	p.Identifiers = append([]epub.Identifier(nil), p.Identifiers...)
+	p.WorkReferences = append([]string(nil), p.WorkReferences...)
+	p.Series = append([]epub.Series(nil), p.Series...)
+	p.Publishers = append([]string(nil), p.Publishers...)
+	p.Languages = append([]string(nil), p.Languages...)
+	p.Rights = append([]string(nil), p.Rights...)
+	p.Subjects = append([]string(nil), p.Subjects...)
+	p.Descriptions = append([]string(nil), p.Descriptions...)
+	p.Cover = cloneCover(p.Cover)
+	p.Warnings = append([]string(nil), p.Warnings...)
+	p.Search = cloneSearchInputs(p.Search)
 	return p
+}
+
+func cloneTitles(titles []epub.Title) []epub.Title {
+	if titles == nil {
+		return nil
+	}
+	out := make([]epub.Title, len(titles))
+	for i, title := range titles {
+		out[i] = title
+		out[i].AlternateScripts = append([]epub.LocalizedText(nil), title.AlternateScripts...)
+	}
+	return out
+}
+
+func clonePeople(people []epub.Person) []epub.Person {
+	if people == nil {
+		return nil
+	}
+	out := make([]epub.Person, len(people))
+	for i, person := range people {
+		out[i] = person
+		out[i].AlternateNames = append([]epub.LocalizedText(nil), person.AlternateNames...)
+	}
+	return out
+}
+
+func cloneDatePointer(date *epub.Date) *epub.Date {
+	if date == nil {
+		return nil
+	}
+	copy := *date
+	return &copy
+}
+
+func cloneCover(cover *epub.Cover) *epub.Cover {
+	if cover == nil {
+		return nil
+	}
+	copy := *cover
+	return &copy
+}
+
+func cloneSearchInputs(in SearchInputs) SearchInputs {
+	return SearchInputs{
+		Titles:      append([]string(nil), in.Titles...),
+		People:      append([]string(nil), in.People...),
+		Series:      append([]string(nil), in.Series...),
+		Identifiers: append([]string(nil), in.Identifiers...),
+		Subjects:    append([]string(nil), in.Subjects...),
+		Filename:    in.Filename,
+		Text:        in.Text,
+	}
 }
 
 // OpenSource opens the original file for an edition after verifying that the

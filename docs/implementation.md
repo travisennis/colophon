@@ -12,7 +12,7 @@ Root Go module, directory check, explicit listen address, graceful shutdown and 
 
 **Done when** an HTTP test follows navigation to a book and retrieves identical bytes by acquisition link. Assert media types, escaped XML, HEAD, range 206, unknown IDs and an empty directory. A broken sibling yields a warning and leaves the valid book usable. Replacing a file with a symlink must never serve its target.
 
-## [ ] 02 · Preserve what the editor verified
+## [x] 02 · Preserve what the editor verified
 
 **Requires 01.** Implement the publication rules in the design. Parse ordered elements and a refinement map, then derive display values. Keep raw precision, roles and multiple languages. Expand -check with per-file warnings, totals and optional JSON. Add a fixture builder for EPUB 2 and 3 packaging variants.
 

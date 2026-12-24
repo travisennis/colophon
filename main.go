@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -10,8 +11,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
-	"strings"
 	"syscall"
 	"time"
 
@@ -22,38 +21,18 @@ import (
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, os.Args[1:], os.Stderr); err != nil && !errors.Is(err, flag.ErrHelp) {
+	if err := run(ctx, os.Args[1:], os.Stdout); err != nil && !errors.Is(err, flag.ErrHelp) {
 		fmt.Fprintln(os.Stderr, "colophon:", err)
 		os.Exit(1)
 	}
-}
-
-func countBooks(dir string) (int, error) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return 0, err
-	}
-	count := 0
-	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), ".") || !strings.EqualFold(filepath.Ext(e.Name()), ".epub") {
-			continue
-		}
-		info, err := e.Info()
-		if err != nil {
-			return 0, err
-		}
-		if info.Mode().IsRegular() {
-			count++
-		}
-	}
-	return count, nil
 }
 
 func run(ctx context.Context, args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("colophon", flag.ContinueOnError)
 	flags.SetOutput(out)
 	addr := flags.String("listen", "127.0.0.1:8766", "HTTP listen address")
-	check := flags.Bool("check", false, "count top-level EPUB candidates and exit")
+	check := flags.Bool("check", false, "inspect EPUB metadata and report diagnostics")
+	jsonOut := flags.Bool("json", false, "emit -check diagnostics as JSON")
 	flags.Usage = func() { fmt.Fprintln(out, "Usage: colophon [flags] DIRECTORY"); flags.PrintDefaults() }
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -62,12 +41,21 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return errors.New("expected one library directory (see -help)")
 	}
 	dir := flags.Arg(0)
+	if *jsonOut && !*check {
+		return errors.New("-json requires -check")
+	}
 	if *check {
-		n, err := countBooks(dir)
+		report, err := library.Check(dir)
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "%d EPUB candidates\n", n)
+		if *jsonOut {
+			enc := json.NewEncoder(out)
+			enc.SetEscapeHTML(false)
+			enc.SetIndent("", "  ")
+			return enc.Encode(report)
+		}
+		writeCheckText(out, report)
 		return nil
 	}
 
@@ -102,4 +90,30 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		defer cancel()
 		return srv.Shutdown(shutdown)
 	}
+}
+
+func writeCheckText(out io.Writer, report library.CheckReport) {
+	for _, file := range report.Files {
+		switch file.Status {
+		case library.StatusError:
+			fmt.Fprintf(out, "%s: error: %s\n", file.Name, file.Error)
+		case library.StatusWarning:
+			for _, warning := range file.Warnings {
+				fmt.Fprintf(out, "%s: warning: %s\n", file.Name, warning)
+			}
+		}
+	}
+	totals := report.Totals
+	fmt.Fprintf(out, "Checked %s: %s, %s, %s\n",
+		plural(totals.Files, "EPUB file", "EPUB files"),
+		plural(totals.Books, "book", "books"),
+		plural(totals.Warnings, "warning", "warnings"),
+		plural(totals.Errors, "error", "errors"))
+}
+
+func plural(n int, singular, plural string) string {
+	if n == 1 {
+		return "1 " + singular
+	}
+	return fmt.Sprintf("%d %s", n, plural)
 }

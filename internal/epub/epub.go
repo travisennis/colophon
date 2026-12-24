@@ -6,9 +6,7 @@ package epub
 
 import (
 	"archive/zip"
-	"bytes"
 	"encoding/xml"
-	"errors"
 	"fmt"
 	"io"
 	"path"
@@ -24,13 +22,8 @@ const (
 	containerPath = "META-INF/container.xml"
 	packageMedia  = "application/oebps-package+xml"
 	dcNamespace   = "http://purl.org/dc/elements/1.1/"
+	opfNamespace  = "http://www.idpf.org/2007/opf"
 )
-
-// Publication is the metadata resolved from an EPUB package document.
-type Publication struct {
-	Title    string
-	Creators []string
-}
 
 // Read parses the package document referenced by an EPUB archive.
 //
@@ -58,7 +51,7 @@ func Read(r io.ReaderAt, size int64) (Publication, []string, error) {
 	if err != nil {
 		return Publication{}, nil, err
 	}
-	pub, packageWarnings, err := parsePackage(packageData)
+	pub, packageWarnings, err := parsePackage(packageData, packagePath)
 	if err != nil {
 		return Publication{}, nil, err
 	}
@@ -154,82 +147,7 @@ func parseContainer(data []byte) (string, []string, error) {
 	}
 	var warnings []string
 	if packageCount > 1 {
-		warnings = append(warnings, "multiple package documents declared")
+		warnings = append(warnings, "multiple renditions declared; review required")
 	}
 	return packagePath, warnings, nil
-}
-
-func parsePackage(data []byte) (Publication, []string, error) {
-	dec := xml.NewDecoder(bytes.NewReader(data))
-	dec.Strict = true
-
-	var pub Publication
-	var warnings []string
-	seenRoot := false
-	sawMetadata := false
-	inMetadata := false
-	depth := 0
-	metadataDepth := 0
-
-	for {
-		tok, err := dec.Token()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return Publication{}, nil, fmt.Errorf("parse package document: %w", err)
-		}
-		switch t := tok.(type) {
-		case xml.StartElement:
-			if !seenRoot {
-				if t.Name.Local != "package" {
-					return Publication{}, nil, errors.New("package document root is not <package>")
-				}
-				seenRoot = true
-			}
-			depth++
-			if !inMetadata && t.Name.Local == "metadata" {
-				inMetadata = true
-				sawMetadata = true
-				metadataDepth = depth
-				continue
-			}
-			if inMetadata && depth == metadataDepth+1 {
-				switch t.Name.Local {
-				case "title", "creator":
-					if t.Name.Space != "" && t.Name.Space != dcNamespace {
-						continue
-					}
-					var text string
-					if err := dec.DecodeElement(&text, &t); err != nil {
-						return Publication{}, nil, fmt.Errorf("parse package document: %w", err)
-					}
-					depth--
-					text = strings.TrimSpace(text)
-					if text == "" {
-						continue
-					}
-					if t.Name.Local == "title" {
-						if pub.Title == "" {
-							pub.Title = text
-						}
-					} else {
-						pub.Creators = append(pub.Creators, text)
-					}
-				}
-			}
-		case xml.EndElement:
-			if inMetadata && depth == metadataDepth {
-				inMetadata = false
-			}
-			depth--
-		}
-	}
-	if !seenRoot {
-		return Publication{}, nil, errors.New("package document is empty")
-	}
-	if !sawMetadata {
-		return Publication{}, nil, errors.New("package document has no metadata element")
-	}
-	return pub, warnings, nil
 }
