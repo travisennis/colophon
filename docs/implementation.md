@@ -1,0 +1,80 @@
+# Implementation slices
+
+Each slice ends in a runnable build and a demonstration. Check the box only after the acceptance checks pass. The [design](design.md) defines behavior across slices. Work in order unless the dependency line allows earlier delivery. Keep repository tests offline with generated EPUBs and fictional CSVs.
+
+## [x] 00 · Install and launch
+
+Root Go module, directory check, explicit listen address, graceful shutdown and health route. Build without CGO. Exercise missing roots, invalid arguments, hidden files, symlinks and unknown routes. Run the README commands. This establishes the deployment contract only.
+
+## [ ] 01 · Download the first book
+
+**Requires 00.** Generate a tiny EPUB fixture in Go with a container, OPF, XHTML and deliberately unrelated filename. Resolve the declared package using archive/zip and encoding/xml with size limits. Build an immutable startup list with title, creators, public ID, modification time and verified source reference. Mount /opds, /opds/books and the download route. Keep the list behind library queries so later storage changes stay local.
+
+**Done when** an HTTP test follows navigation to a book and retrieves identical bytes by acquisition link. Assert media types, escaped XML, HEAD, range 206, unknown IDs and an empty directory. A broken sibling yields a warning and leaves the valid book usable. Replacing a file with a symlink must never serve its target.
+
+## [ ] 02 · Preserve what the editor verified
+
+**Requires 01.** Implement the publication rules in the design. Parse ordered elements and a refinement map, then derive display values. Keep raw precision, roles and multiple languages. Expand -check with per-file warnings, totals and optional JSON. Add a fixture builder for EPUB 2 and 3 packaging variants.
+
+**Done when** fixtures cover a decoy OPF, split title and subtitle, translator, multiple identifiers, publisher, incomplete date, omnibus, conflicting series, decimal position, unnumbered series and multiple renditions. Verify emitted XML and search inputs, including a title absent from the filename. Distinguish a warning from a fatal package error in diagnostics.
+
+## [ ] 03 · Restart without rereading the library
+
+**Requires 02.** Qualify the pure-Go SQLite dependency on Linux amd64/arm64 and macOS. Record stripped size, build time and license. Move the startup list to the private cache. Add schema versions, source fingerprints, normalized tables, edition identity and a transactional generation. Implement a disposable cache reset with explicit scope. Keep source opens countable in tests.
+
+**Done when** a second startup opens zero unchanged EPUB contents. Verify one-file replacement, duplicate copies, unambiguous rename, changed primary ID, deletion, corrupt cache recovery and cache loss without source changes. A clean rebuild preserves bibliographic results. Document identity and added-date limits.
+
+## [ ] 04 · Keep serving while books change
+
+**Requires 03.** Add background reconciliation, bounded work, cancellation, readiness, retries, full verification and unavailable-file handling. Separate filesystem discovery from archive reads. Add platform-specific cloud checks. Make failures observable through local diagnostics.
+
+**Done when** adding a book requires no restart, a partially copied book recovers, concurrent requests see coherent results and temporary root failure leaves cached metadata available. Exercise stale downloads, disconnected storage, sleep/wake and SIGTERM. Confirm placeholder behavior manually with an isolated macOS test directory before claiming iCloud support.
+
+## [ ] 05 · Browse and search the collection
+
+**Requires 03.** Implement shared typed queries, field normalization, pagination and navigation. Add author, series, subject, recent and search feeds plus OpenSearch. Use identical entry rendering everywhere. Implement conditional GET before expensive rendering. Display active filters and preserve them in page links.
+
+**Done when** searching a subtitle, accented name, translator or ISBN finds the same ID and acquisition link as browsing. Test positions 0.5, 2, 2.5, 10 and blank. Traverse a multi-page fixture without omissions or duplicates on a fixed generation. Validate links with spaces, ampersands and Unicode. A matching ETag returns 304 without reading EPUBs.
+
+## [ ] 06 · Deliver covers at reader scale
+
+**Requires 03 and 05.** Resolve EPUB 2 and 3 covers safely. Provide a small JPEG thumbnail and separate larger image. Start with 160 and 720 pixel longest edges, preserve proportions and avoid upscaling. Bound decoded pixels, coalesce concurrent requests and atomically cache derivatives. Invalidate on content or recipe change. Omit broken image links where known.
+
+**Done when** a test client fetches both image relations, confirms dimensions and revalidates independently. A bad image never prevents acquisition. Replacing one cover regenerates only its derivatives. No external executables are installed.
+
+## [ ] 07 · Prove the reader workflow
+
+**Requires 04–06. First OPDS milestone.** Add a repeatable compatibility checklist and synthetic test shelf. Validate namespace, relation, profile, update, identity and navigation rules against the linked specifications. Test with a general OPDS reader and a physical CrossPoint X3 on a trusted LAN. Record firmware, client version and observed limitations separately from conformance.
+
+**Done when** a reader can open the root, navigate two pages, see a cover, download and open an EPUB, then find a newly added book. Test search where supported and retain browse paths for clients without search. Log any unsupported actions explicitly. Measure memory, feed size and image latency before tuning defaults. Do not mark hardware checks passed from automated tests alone.
+
+## [ ] 08 · Replace the monolithic web catalog
+
+**Requires 05–06.** Embed templates, CSS and JavaScript. Implement a responsive cover grid, URL-backed search and filters, reversible sorts, book details, accessible pagination and download links. Use paged JSON for progressive enhancement and lazy image URLs. Keep readable HTML without JavaScript. Include source attribution for descriptions and separate author and translator credits.
+
+**Done when** the first response contains one page with no inline covers or local paths. Phone and desktop can download original bytes. Verify keyboard navigation, back/forward, narrow screens, empty shelves, broken images and text escaping. Changing one book leaves other cached images reusable.
+
+## [ ] 09 · Use optional classifications
+
+**Requires 08.** Add strict configuration parsing and a book-agent CSV adapter with independent refresh. Map filename, kind, semicolon-separated genre, form, word count, length class, page fields, first publication year, series fields, work key and source. Add classification facets to both presentations. Preserve original values for conflict reporting.
+
+**Done when** a CSV edit updates shelves without opening an EPUB. Test quoted commas, missing cells, duplicate filenames, unmatched rows, conflicting series positions, partial writes and absent configuration. A clean directory-only install continues to work.
+
+## [ ] 10 · Add private reading context
+
+**Requires 09.** Implement opt-in shortlist, read, unread, uncertain, set-aside and reading history views. Mirror confirmed and possible matching with synthetic regression cases. Add last-read sort and owned-series context. Treat ratings as optional. Expose only explicitly enabled shelves. Keep user notes and match evidence local.
+
+**Done when** ambiguous matches stay out of definitive shelves, rereads retain multiple events and removing configuration hides data immediately. Verify anonymous default responses, search, navigation counts, validators and logs do not reveal disabled data. Compare results with the existing catalog locally before retiring its refresh step. Leave book-agent unchanged until that migration is approved.
+
+## [ ] 11 · Package and release
+
+**Requires 07–10 for full v1.** Start continuous checks in 01 and extend them as dependencies land. Build tagged artifacts for Linux amd64/arm64 and macOS arm64. Include version and commit metadata, SHA-256 checksums, dependency notices, upgrade and rollback instructions, cache recovery, and examples for systemd and launchd. Resolve project licensing before public distribution. Keep platform managers optional.
+
+**Done when** a clean host runs the downloaded executable with a read-only library and writable cache, no compiler or extra assets. Test restart, graceful shutdown and upgrade. Benchmark 100, 1,000 and 10,000 generated books. Report cold and warm startup, peak memory, cache footprint and p50/p95 feed times with hardware details. Require zero unchanged archive reads for warm browsing and no dependence on external networking.
+
+## Verification for each slice
+
+- Run gofmt, go test ./..., go vet ./... and native go test -race ./... where supported. Build with CGO disabled separately from race tests.
+- Exercise the user-visible workflow through the public interface. Record manual checks, skipped platforms and regressions in the change summary.
+- Use bounded fuzz tests for ZIP paths, XML refinements, query parsing and CSV joins. Compare source digests before and after integration tests.
+- Update README status, flags, examples and this checklist together. Do not commit personal metadata, downloaded works or compiled releases.

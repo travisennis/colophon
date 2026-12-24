@@ -1,0 +1,5 @@
+/colophon
+/dist/
+.DS_Store
+*.epub
+*.sqlite*
