@@ -14,6 +14,9 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/travisennis/colophon/internal/httpserver"
+	"github.com/travisennis/colophon/internal/library"
 )
 
 func main() {
@@ -46,15 +49,6 @@ func countBooks(dir string) (int, error) {
 	return count, nil
 }
 
-func routes() http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		io.WriteString(w, "ok\n")
-	})
-	return mux
-}
-
 func run(ctx context.Context, args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("colophon", flag.ContinueOnError)
 	flags.SetOutput(out)
@@ -67,20 +61,37 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if flags.NArg() != 1 {
 		return errors.New("expected one library directory (see -help)")
 	}
-	n, err := countBooks(flags.Arg(0))
+	dir := flags.Arg(0)
+	if *check {
+		n, err := countBooks(dir)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "%d EPUB candidates\n", n)
+		return nil
+	}
+
+	lib, err := library.Open(dir)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "%d EPUB candidates\n", n)
-	if *check {
-		return nil
+	defer lib.Close()
+	for _, warning := range lib.Warnings() {
+		fmt.Fprintf(out, "warning: %s: %s\n", warning.Name, warning.Message)
 	}
+
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
 		return err
 	}
-	srv := &http.Server{Handler: routes(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
-	fmt.Fprintf(out, "Health check at http://%s/healthz\n", ln.Addr())
+	srv := &http.Server{
+		Handler:           httpserver.New(lib),
+		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 20,
+	}
+	fmt.Fprintf(out, "Catalog: http://%s/opds\n", ln.Addr())
+	fmt.Fprintf(out, "Health check: http://%s/healthz\n", ln.Addr())
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ln) }()
 	select {

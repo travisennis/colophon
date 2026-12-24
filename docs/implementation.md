@@ -6,7 +6,7 @@ Each slice ends in a runnable build and a demonstration. Check the box only afte
 
 Root Go module, directory check, explicit listen address, graceful shutdown and health route. Build without CGO. Exercise missing roots, invalid arguments, hidden files, symlinks and unknown routes. Run the README commands. This establishes the deployment contract only.
 
-## [ ] 01 · Download the first book
+## [x] 01 · Download the first book
 
 **Requires 00.** Generate a tiny EPUB fixture in Go with a container, OPF, XHTML and deliberately unrelated filename. Resolve the declared package using archive/zip and encoding/xml with size limits. Build an immutable startup list with title, creators, public ID, modification time and verified source reference. Mount /opds, /opds/books and the download route. Keep the list behind library queries so later storage changes stay local.
 
@@ -23,6 +23,11 @@ Root Go module, directory check, explicit listen address, graceful shutdown and 
 **Requires 02.** Qualify the pure-Go SQLite dependency on Linux amd64/arm64 and macOS. Record stripped size, build time and license. Move the startup list to the private cache. Add schema versions, source fingerprints, normalized tables, edition identity and a transactional generation. Implement a disposable cache reset with explicit scope. Keep source opens countable in tests.
 
 **Done when** a second startup opens zero unchanged EPUB contents. Verify one-file replacement, duplicate copies, unambiguous rename, changed primary ID, deletion, corrupt cache recovery and cache loss without source changes. A clean rebuild preserves bibliographic results. Document identity and added-date limits.
+
+Add these regression tests across restarts with the same cache.
+
+- **Stable duplicate identity.** Index one book and save its Atom ID and acquisition URL. Add a byte-identical copy whose filename sorts before the original. Both entries must have distinct IDs and working URLs. The original must retain its ID and URL when the copy appears and after it is removed. Removing the original instead must preserve the surviving copy's identity. Reject duplicate public IDs before publishing a generation.
+- **Feed freshness.** Persist the committed catalog change time independently of file modification times. Verify that the root feed, its All Books entry and the acquisition feed advance their serialized Atom `updated` values when adding or removing an older book, deleting the newest book and deleting the last book. An initially empty library gets a real creation time. Unchanged restarts and failed scans keep the previous timestamp. Use a controlled clock to cover successive changes within one second.
 
 ## [ ] 04 · Keep serving while books change
 
