@@ -15,7 +15,7 @@ const (
 	defaultCacheDirName = "colophon"
 	cacheDatabaseName   = "catalog.sqlite"
 	cacheLockName       = "lock"
-	cacheThumbsDirName  = "thumbs" // reserved for immutable derivatives
+	cacheThumbsDirName  = "thumbs"
 )
 
 // Errors returned by cache management and source access.

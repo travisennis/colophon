@@ -43,11 +43,15 @@ See [SQLite qualification](sqlite.md) for the build and startup measurements. Re
 
 **Done when** searching a subtitle, accented name, translator or ISBN finds the same ID and acquisition link as browsing. Test positions 0.5, 2, 2.5, 10 and blank. Traverse a multi-page fixture without omissions or duplicates on a fixed generation. Validate links with spaces, ampersands and Unicode. A matching ETag returns 304 without reading EPUBs.
 
-## [ ] 06 · Deliver covers at reader scale
+## [x] 06 · Deliver covers at reader scale
 
 **Requires 03 and 05.** Resolve EPUB 2 and 3 covers safely. Provide a small JPEG thumbnail and separate larger image. Start with 160 and 720 pixel longest edges, preserve proportions and avoid upscaling. Bound decoded pixels, coalesce concurrent requests and atomically cache derivatives. Invalidate on content or recipe change. Omit broken image links where known.
 
 **Done when** a test client fetches both image relations, confirms dimensions and revalidates independently. A bad image never prevents acquisition. Replacing one cover regenerates only its derivatives. No external executables are installed.
+
+**Build check.** Slice 06 uses the pure Go scaler and WebP decoder in `golang.org/x/image` v0.45.0 (BSD-3-Clause). With the [same stripped build flags](sqlite.md), Go 1.27.5 produced 11.20 MiB on macOS ARM64, 11.81 MiB on Linux AMD64 and 11.13 MiB on Linux ARM64. Both Linux binaries were cross-compiled and inspected for static linkage. Runtime tests ran on macOS.
+
+On an Apple M5, `go test -run '^$' -bench CoverPair -benchtime=3x ./internal/library` averaged 35.7 ms and 37.0 MiB allocated per pair for a synthetic solid 1200×1800 JPEG. This includes decoding, resizing and JPEG encoding. It excludes ZIP access, disk I/O and HTTP. Allocations measure total bytes allocated per operation. Reader latency and peak process memory remain Slice 07 checks.
 
 ## [ ] 07 · Prove the reader workflow
 

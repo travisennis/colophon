@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"encoding/xml"
 	"fmt"
+	"image"
+	"image/jpeg"
 	"path"
 	"strings"
 	"time"
@@ -272,7 +274,11 @@ func Build(book Book) ([]byte, error) {
 		}
 		body := cover.Body
 		if body == "" {
-			body = "fixture cover bytes"
+			var buf bytes.Buffer
+			if err := jpeg.Encode(&buf, image.NewGray(image.Rect(0, 0, 2, 3)), nil); err != nil {
+				return nil, err
+			}
+			body = buf.String()
 		}
 		coverResources = append(coverResources, coverResource{id: id, href: href, mediaType: mediaType, method: method, body: body})
 		if method == "meta" {

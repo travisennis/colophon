@@ -220,7 +220,7 @@ func (l *Library) Browse(q Query) (Page, error) {
 		slices.SortStableFunc(rows, func(a, b matchRow) int { return epub.CompareSeriesPosition(a.position, b.position) })
 	}
 	for _, row := range rows[start:end] {
-		page.Books = append(page.Books, clonePublication(l.books[row.index].pub))
+		page.Books = append(page.Books, l.visiblePublication(row.index))
 	}
 	return page, nil
 }

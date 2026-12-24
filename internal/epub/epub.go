@@ -61,6 +61,10 @@ func Read(r io.ReaderAt, size int64) (Publication, []string, error) {
 
 // readEntry reads a single named metadata entry with size and path checks.
 func readEntry(zr *zip.Reader, name string) ([]byte, error) {
+	return readResource(zr, name, MaxMetadataBytes)
+}
+
+func readResource(zr *zip.Reader, name string, limit int) ([]byte, error) {
 	if !safeRelativePath(name) {
 		return nil, fmt.Errorf("unsafe archive path %q", name)
 	}
@@ -83,20 +87,20 @@ func readEntry(zr *zip.Reader, name string) ([]byte, error) {
 	if found.Flags&1 != 0 {
 		return nil, fmt.Errorf("%s is encrypted", name)
 	}
-	if found.UncompressedSize64 > MaxMetadataBytes {
-		return nil, fmt.Errorf("%s exceeds metadata size limit", name)
+	if found.UncompressedSize64 > uint64(limit) {
+		return nil, fmt.Errorf("%s exceeds size limit", name)
 	}
 	rc, err := found.Open()
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", name, err)
 	}
 	defer rc.Close()
-	data, err := io.ReadAll(io.LimitReader(rc, MaxMetadataBytes+1))
+	data, err := io.ReadAll(io.LimitReader(rc, int64(limit)+1))
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", name, err)
 	}
-	if len(data) > MaxMetadataBytes {
-		return nil, fmt.Errorf("%s exceeds metadata size limit", name)
+	if len(data) > limit {
+		return nil, fmt.Errorf("%s exceeds size limit", name)
 	}
 	return data, nil
 }

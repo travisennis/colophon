@@ -104,6 +104,7 @@ func prepare(dir string, opts ...Option) (*Library, *cachedGeneration, error) {
 		root: root, rootPath: paths.root, rootID: rootID,
 
 		cache:  store,
+		images: newImageCache(paths.dir),
 		lock:   lock,
 		config: cfg,
 	}
@@ -727,6 +728,12 @@ func inspectCandidateWithHook(ctx context.Context, root *os.Root, name string, o
 		return candidate{}, nil, err
 	}
 
+	if pub.Cover != nil {
+		if _, err := epub.CoverData(f, size, *pub.Cover); err != nil {
+			warnings = append(warnings, "invalid, unsupported or oversized cover")
+			pub.Cover = nil
+		}
+	}
 	after, err := f.Stat()
 	if err != nil {
 		return candidate{}, nil, err

@@ -2,7 +2,7 @@
 
 A metadata-first EPUB library and OPDS server for a directory of books.
 
-**Status — slice 05.** The executable scans top-level EPUBs, preserves EPUB 2 and 3 publication metadata, serves OPDS navigation and acquisition feeds, and downloads verified original EPUB bytes. A private per-root SQLite cache now stores normalized metadata and source fingerprints so a restart with unchanged files opens zero EPUB contents. The server picks up changes in the background. Cover delivery and the web catalog are planned. Follow the [implementation slices](docs/implementation.md) for progress and the [design](docs/design.md) for decisions.
+**Status — slice 06.** The executable scans top-level EPUBs, preserves EPUB 2 and 3 publication metadata, serves OPDS navigation and acquisition feeds, and downloads verified original EPUB bytes. A private per-root SQLite cache now stores normalized metadata and source fingerprints so a restart with unchanged files opens zero EPUB contents. The server picks up changes in the background. OPDS readers can fetch JPEG covers and thumbnails. The web catalog is planned. Follow the [implementation slices](docs/implementation.md) for progress and the [design](docs/design.md) for decisions.
 
 ## Run from source
 
@@ -35,6 +35,16 @@ Search uses a case- and accent-insensitive substring across titles, contributors
 
 Pages start at 1 and contain 30 entries by default. Use `limit` from 1 to 100 and follow the feed's `next` links to preserve the query. Book lists accept `sort=title` or `sort=recent`. An individual series also accepts `sort=position`. A refresh can change page boundaries between requests. Readers can send a feed's ETag back in `If-None-Match` to check for changes.
 
+## Covers and thumbnails
+
+Follow the OPDS image links on a book to fetch `/books/{id}/thumbnail` (160 pixels) or `/books/{id}/cover` (720 pixels). These are maximum lengths of the longer edge. Both JPEGs preserve proportions, leave smaller images at their original dimensions and flatten transparency onto white. Each URL supports GET, HEAD and its own ETag.
+
+Colophon reads JPEG, PNG, GIF and WebP covers. A guide page may point to one local raster image via an XHTML `img` or SVG `image` element. Colophon never fetches remote images or renders arbitrary SVG artwork. Each source image must be at most 16 MiB after ZIP decompression, 8192 pixels per edge and 16 million pixels in total.
+
+The scan checks the header. The first image request decodes the original and caches both sizes. One decode runs at a time. Known broken covers are omitted from feeds, and the original EPUB stays downloadable. A damaged image that passes the header check can return 404 on first use. Colophon then hides its links for the rest of the process.
+
+Cached images can be served while a source is offline. Cache keys include the EPUB digest and the conversion settings, so even a metadata-only edit can regenerate that book's images. Unrelated books keep their cached images. Old files remain until `-reset-cache`, which also clears the metadata cache and first-seen dates.
+
 ## Live updates
 
 Colophon scans at startup and every minute. For a shorter interval run `./colophon -rescan-interval 10s "$HOME/Books"`. Each request uses one committed snapshot. One scan runs at a time, with up to three concurrent EPUB readers. Incomplete copies and unreadable files are retried on later scans. Scan summaries and changes to warnings go to the local console.
@@ -53,7 +63,7 @@ This was tested with a synthetic EPUB evicted from an isolated iCloud Drive fold
 
 ## Private cache and warm startup
 
-The default cache base is `$XDG_CACHE_HOME/colophon` on Linux and `~/Library/Caches/colophon` on macOS (`os.UserCacheDir` plus `colophon`). Each resolved library root gets a private subdirectory named from a SHA-256 digest of the canonical root path, with mode `0700`. SQLite metadata (`catalog.sqlite`) and the writer lock (`lock`) are created with mode `0600`; a separate `thumbs` directory is reserved for immutable image derivatives in a later slice. `-cache-dir` overrides the base, never the per-root naming scheme, and is rejected when it resolves inside the library.
+The default cache base is `$XDG_CACHE_HOME/colophon` on Linux and `~/Library/Caches/colophon` on macOS (`os.UserCacheDir` plus `colophon`). Each resolved library root gets a private subdirectory named from a SHA-256 digest of the canonical root path, with mode `0700`. SQLite metadata (`catalog.sqlite`) and the writer lock (`lock`) are created with mode `0600`; a separate private `thumbs` directory stores immutable JPEGs. `-cache-dir` overrides the base, never the per-root naming scheme, and is rejected when it resolves inside the library.
 
 At startup the executable enumerates top-level regular `.epub` files and compares each file's relative name, file identity, size and nanosecond modification and change times with the cached source fingerprint. Matching files reuse cached rows without opening EPUB contents; tests assert zero source opens on unchanged restarts. Changed or new files are hashed, parsed with the EPUB extractor, rechecked for stability, then one transaction writes a complete new generation: normalized edition, title, person, identifier, date, series, subject, cover, warning and search-term tables plus source fingerprints. The transaction switches the current generation pointer and prunes the retired generation; a failed scan or commit leaves the last committed generation and its catalog change time intact.
 

@@ -2,6 +2,8 @@
 package httpserver
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -9,6 +11,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/travisennis/colophon/internal/library"
 )
@@ -40,6 +43,8 @@ func catalogHandler(current func() *library.Library) http.Handler {
 	mount("GET /opds/{shelf}", (*handler).handleCatalog)
 	mount("GET /opds/{shelf}/{id}", (*handler).handleCatalog)
 	mount("GET /books/{id}/download", (*handler).handleDownload)
+	mount("GET /books/{id}/cover", imageHandler(library.CoverImage))
+	mount("GET /books/{id}/thumbnail", imageHandler(library.Thumbnail))
 	return mux
 }
 
@@ -119,4 +124,25 @@ func rfc5987Encode(s string) string {
 		}
 	}
 	return b.String()
+}
+
+func imageHandler(kind library.ImageKind) func(*handler, http.ResponseWriter, *http.Request) {
+	return func(h *handler, w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		defer cancel()
+		data, tag, err := h.lib.Image(ctx, r.PathValue("id"), kind)
+		if errors.Is(err, library.ErrNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		if err != nil {
+			w.Header().Set("Retry-After", "5")
+			http.Error(w, "image unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "image/jpeg")
+		w.Header().Set("Cache-Control", "private, no-cache")
+		w.Header().Set("ETag", tag)
+		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
+	}
 }

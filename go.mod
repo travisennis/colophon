@@ -2,7 +2,10 @@ module github.com/travisennis/colophon
 
 go 1.27.0
 
-require modernc.org/sqlite v1.64.0
+require (
+	golang.org/x/image v0.45.0
+	modernc.org/sqlite v1.64.0
+)
 
 require (
 	github.com/dustin/go-humanize v1.1.0 // indirect

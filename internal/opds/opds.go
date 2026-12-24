@@ -105,6 +105,12 @@ func bookEntry(book library.Publication) entryXML {
 			Length: book.Size,
 		}},
 	}
+	if book.Cover != nil && !book.Stale {
+		base := "/books/" + url.PathEscape(book.ID)
+		entry.Links = append(entry.Links,
+			linkXML{Rel: "http://opds-spec.org/image", Href: base + "/cover", Type: "image/jpeg"},
+			linkXML{Rel: "http://opds-spec.org/image/thumbnail", Href: base + "/thumbnail", Type: "image/jpeg"})
+	}
 	if book.PublicationDate != nil && book.PublicationDate.HasInstant {
 		entry.Published = book.PublicationDate.Instant.UTC().Format(time.RFC3339)
 	}

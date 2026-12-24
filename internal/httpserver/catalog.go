@@ -63,6 +63,7 @@ func (h *handler) handleCatalog(w http.ResponseWriter, r *http.Request) {
 	updated := h.lib.CatalogUpdated()
 	href := r.URL.Path
 	var media string
+	var images strings.Builder
 	var render func() ([]byte, error)
 	switch href {
 	case "/opds", opds.SearchPath:
@@ -92,12 +93,19 @@ func (h *handler) handleCatalog(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		href, media = opds.Href(q), opds.MediaType(q)
+		// A failed full decode suppresses image links without a metadata rescan.
+		for _, book := range page.Books {
+			if book.Cover != nil && !book.Stale {
+				images.WriteString(book.ID)
+				images.WriteByte(0)
+			}
+		}
 		render = func() ([]byte, error) { return opds.Feed(page, updated) }
 	}
 	// Resolve the page first so If-None-Match: * cannot mask missing groups
 	// or out-of-range pages. Skip Atom serialization on a validator hit.
-	key := fmt.Sprintf("opds-v1\n%d\n%s\n%s\n%s", h.lib.Generation(), updated.Format(time.RFC3339Nano), media, href)
-	tag := fmt.Sprintf(`"%x"`, sha256.Sum256([]byte(key)))
+	key := fmt.Sprintf("opds-v2\n%d\n%s\n%s\n%s", h.lib.Generation(), updated.Format(time.RFC3339Nano), media, href)
+	tag := fmt.Sprintf(`"%x"`, sha256.Sum256([]byte(key+"\n"+images.String())))
 	w.Header().Set("Cache-Control", "private, no-cache")
 	w.Header().Set("ETag", "W/"+tag)
 	for _, line := range r.Header.Values("If-None-Match") {

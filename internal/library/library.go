@@ -86,6 +86,7 @@ type Library struct {
 	warnings       []Warning
 	catalogUpdated time.Time
 	generation     int64
+	images         *imageCache
 	cache          *cacheStore
 	lock           *cacheLock
 	config         openConfig
@@ -179,7 +180,7 @@ func (l *Library) SourceOpens() int64 {
 func (l *Library) List() []Publication {
 	out := make([]Publication, len(l.books))
 	for i := range l.books {
-		out[i] = clonePublication(l.books[i].pub)
+		out[i] = l.visiblePublication(i)
 	}
 	return out
 }
@@ -190,7 +191,7 @@ func (l *Library) Get(id string) (Publication, bool) {
 	if !ok {
 		return Publication{}, false
 	}
-	return clonePublication(l.books[i].pub), true
+	return l.visiblePublication(i), true
 }
 
 // Warnings returns problems found while building the snapshot.

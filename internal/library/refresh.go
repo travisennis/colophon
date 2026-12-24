@@ -55,7 +55,10 @@ func (v *Live) Run(ctx context.Context, dir string, interval time.Duration, out 
 	defer owner.Close()
 	defer v.current.Store(nil)
 	snapshot := func() *Library {
-		return &Library{root: owner.root, rootPath: owner.rootPath, rootID: owner.rootID, config: owner.config, cache: owner.cache}
+		return &Library{
+			root: owner.root, rootPath: owner.rootPath, rootID: owner.rootID,
+			config: owner.config, cache: owner.cache, images: owner.images,
+		}
 	}
 	if prev != nil {
 		warm := snapshot()
