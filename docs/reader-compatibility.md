@@ -62,8 +62,9 @@ The [CrossPoint OPDS guide](https://crosspointreader.com/guides/opds-catalogs) d
 | --- | --- |
 | Browse and paginate | Passed. The reader showed Beacon 30 and then Beacon 31 beyond the first page. Finding the pagination controls took some exploration. |
 | Download | Passed for Beacon 30. Beacon 31 was visible, but was not downloaded. |
-| Open chapter, view catalog artwork and search | Awaiting device observations. |
-| Live addition | Verified on the server. Without a restart, page two grew from two to three entries and Beacon 33 appeared first in Recently Added. Device refresh pending. |
+| Open chapter | Passed. Beacon 30 opened on the X3 and displayed “The lighthouse flashes twice.” |
+| Catalog artwork and search | Awaiting device observations. |
+| Live addition | Passed. The X3 showed Beacon 33 first in Recently Added after Colophon indexed it without restarting. |
 
 ## Baseline on the synthetic shelf
 
