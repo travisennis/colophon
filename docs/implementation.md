@@ -83,6 +83,12 @@ On an Apple M5, `go test -run '^$' -bench CoverPair -benchtime=3x ./internal/lib
 
 **Done when** a clean host runs the downloaded executable with a read-only library and writable cache, no compiler or extra assets. Test restart, graceful shutdown and upgrade. Benchmark 100, 1,000 and 10,000 generated books. Report cold and warm startup, peak memory, cache footprint and p50/p95 feed times with hardware details. Require zero unchanged archive reads for warm browsing and no dependence on external networking.
 
+## [ ] 12 · Final refinement — clean up obsolete images automatically
+
+**Requires 06 and 11.** Reclaim superseded cover and thumbnail files in the background after successful catalog commits. Keep every digest and recipe still needed by the current catalog, including duplicate editions and temporarily unavailable books. Protect active requests, in-progress writes and recent files with a grace period. Bound work per pass and retry failures without delaying catalog availability. Only remove recognized managed files inside this library’s private image cache. Never follow symlinks or touch originals, metadata, first-seen dates, other libraries or unrelated files.
+
+**Done when** replacement, removal and recipe upgrades eventually reclaim unused files without a cache reset. Test duplicate sources, interrupted writes, concurrent readers, offline roots, failed scans, permission errors, unexpected names and symlinks. Verify cleanup survives restart, skips incomplete scans and never opens EPUBs. Report reclaimed files and bytes without exposing book paths.
+
 ## Verification for each slice
 
 - Run gofmt, go test ./..., go vet ./... and native go test -race ./... where supported. Build with CGO disabled separately from race tests.
