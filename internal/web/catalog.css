@@ -136,3 +136,4 @@ dt {color:var(--soft)}
 .classification dl {border:0; margin-top:0; padding-top:6px; grid-template-columns:minmax(0, 9em) minmax(0,1fr)}
 .conflicts {background:#f5ecdf; border-left:3px solid var(--red); padding:14px 18px; margin-top:22px}
 .conflicts p {margin-top:6px}
+.facets .subject[aria-current] {background:var(--ink); color:var(--paper)}

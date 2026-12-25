@@ -249,6 +249,12 @@ func bookDescription(book library.Publication) string {
 		}
 		parts = append(parts, book.Conflicts()...)
 	}
+	if summary := book.Reading.Summary(); summary != "" {
+		parts = append(parts, summary)
+	}
+	if book.Reading != nil {
+		parts = append(parts, book.Reading.Series...)
+	}
 	return strings.Join(parts, "; ")
 }
 

@@ -47,6 +47,7 @@
 {{with .Translators}}<p>Translated by {{join . ", "}}</p>{{end}}
 {{if .Description}}<section><h2>About this book</h2><p class="description">{{.Description}}</p><small>Source · {{.DescriptionSource}} metadata</small></section>{{end}}
 <dl>
+{{with .Reading}}{{with .Summary}}<dt>Reading</dt><dd>{{.}}</dd>{{end}}{{range .Series}}<dt>Owned series</dt><dd>{{.}}</dd>{{end}}{{end}}
 {{with .Publishers}}<dt>Publisher</dt><dd>{{join . ", "}}</dd>{{end}}
 {{with .Published}}<dt>Published</dt><dd>{{.}}</dd>{{end}}
 {{with .Languages}}<dt>Language</dt><dd>{{join . ", "}}</dd>{{end}}
@@ -91,6 +92,9 @@
 <button aria-label="List view" aria-pressed="false" data-view="list"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h2m4 0h12M3 12h2m4 0h12M3 19h2m4 0h12"/></svg></button>
 </div>{{end}}
 </div></div>
+{{with .Personal}}
+<nav class="facets" aria-label="Reading">{{range .}}<a class="subject" href="{{.URL}}" {{if eq .Name $.Title}}aria-current="page"{{end}}>{{.Name}}</a>{{end}}</nav>
+{{end}}
 {{with .Facets}}
 <nav class="facets" aria-label="Classification">{{range .}}<a class="subject" href="{{.URL}}">{{.Name}}</a>{{end}}</nav>
 {{end}}
@@ -101,11 +105,11 @@
 <ul class="shelf">{{range .Books}}
 <li><a class="book" href="{{.URL}}">
 <div class="jacket" aria-hidden="true"><span>{{.Title}}</span>{{if .Thumbnail}}<img src="{{.Thumbnail}}" srcset="{{.Cover}} 2x" loading="lazy" decoding="async" alt="">{{end}}</div>
-<div class="caption"><h2>{{.Title}}</h2>{{if .TitleFallback}}<small>Title from filename</small>{{end}}<p>{{if .Authors}}{{join .Authors ", "}}{{else}}Unknown author{{end}}</p>{{with .Translators}}<p class="translator">Translated by {{join . ", "}}</p>{{end}}</div></a>
+<div class="caption"><h2>{{.Title}}</h2>{{with .Reading}}{{with .Summary}}<small>{{.}}</small>{{end}}{{end}}{{if .TitleFallback}}<small>Title from filename</small>{{end}}<p>{{if .Authors}}{{join .Authors ", "}}{{else}}Unknown author{{end}}</p>{{with .Translators}}<p class="translator">Translated by {{join . ", "}}</p>{{end}}</div></a>
 {{if .Download}}<a class="save" href="{{.Download}}" download aria-label="Download {{.Title}} as EPUB" title="Download EPUB">{{template "download"}}</a>{{else}}<small>Temporarily unavailable</small>{{end}}
 </li>{{end}}</ul>
 {{else}}
-<section class="empty">{{if .Query.Text}}<h2>No matches found</h2><a href="{{.Clear}}">Clear search</a>{{else if .Query.Directory}}<h2>No {{.Query.Shelf}} yet</h2><a href="/">Browse all books</a>{{else}}<h2>Your library is empty</h2><p>Add EPUB files to your library folder to see them here.</p>{{end}}</section>
+<section class="empty">{{if .Query.Text}}<h2>No matches found</h2><a href="{{.Clear}}">Clear search</a>{{else if .Query.Directory}}<h2>No {{.Query.Shelf}} yet</h2><a href="/">Browse all books</a>{{else if .Query.Shelf.Personal}}<h2>No books on this shelf</h2><a href="/">Browse all books</a>{{else}}<h2>Your library is empty</h2><p>Add EPUB files to your library folder to see them here.</p>{{end}}</section>
 {{end}}
 {{if gt .Pages 1}}
 <nav class="pages" aria-label="Pagination">{{if .Previous}}<a rel="prev" href="{{.Previous}}">← Previous</a>{{else}}<span></span>{{end}}

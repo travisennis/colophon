@@ -38,6 +38,7 @@ type Link struct {
 }
 
 type Book struct {
+	Reading                  *library.Reading          `json:"reading,omitempty"`
 	Classification           *bookagent.Classification `json:"classification,omitempty"`
 	Conflicts                []string                  `json:"conflicts,omitempty"`
 	EmbeddedSeries           []string                  `json:"embeddedSeries,omitempty"`
@@ -65,6 +66,8 @@ type Book struct {
 }
 
 type Catalog struct {
+	Personal             []Link        `json:"readingShelves,omitempty"`
+	ShowLastRead         bool          `json:"-"`
 	Facets               []Link        `json:"facets,omitempty"`
 	Page                 int           `json:"page"`
 	Pages                int           `json:"pages"`
@@ -115,7 +118,7 @@ func group(s library.Shelf, name string) Link {
 
 func card(p library.Publication) Book {
 	base := "/books/" + url.PathEscape(p.ID)
-	b := Book{Classification: p.Classification, ID: p.ID, Title: p.Title, TitleFallback: p.TitleFallback, Authors: append([]string{}, p.Authors()...), URL: base, Size: p.Size}
+	b := Book{Reading: p.Reading, Classification: p.Classification, ID: p.ID, Title: p.Title, TitleFallback: p.TitleFallback, Authors: append([]string{}, p.Authors()...), URL: base, Size: p.Size}
 	for _, person := range p.People {
 		if person.RoleLabel() == "translator" {
 			b.Translators = append(b.Translators, person.Name)
@@ -194,7 +197,7 @@ func Detail(p library.Publication, q library.Query) Catalog {
 func List(p library.Page) Catalog {
 	q := p.Query
 	title := map[library.Shelf]string{library.Books: "All books", library.Authors: "Authors", library.Subjects: "Subjects", library.Series: "Series", library.Recent: "Recently added", library.Search: "Search results"}[q.Shelf]
-	if q.Shelf.Classification() {
+	if q.Shelf.Classification() || q.Shelf.Personal() {
 		title = q.Shelf.Label()
 	}
 	if p.GroupName != "" {
@@ -205,6 +208,13 @@ func List(p library.Page) Catalog {
 		for _, s := range library.ClassificationShelves() {
 			target := library.Query{Shelf: s, Text: q.Text, Limit: q.Limit, Page: 1}
 			c.Facets = append(c.Facets, Link{Name: s.Label(), URL: href(target)})
+		}
+	}
+	for _, s := range p.ReadingShelves {
+		target := library.Query{Shelf: s, Text: q.Text, Limit: q.Limit, Page: 1}
+		c.Personal = append(c.Personal, Link{Name: s.Label(), URL: href(target)})
+		if s == library.History {
+			c.ShowLastRead = true
 		}
 	}
 	current := href(q)
@@ -266,7 +276,7 @@ func (c Catalog) Render(api bool) ([]byte, error) {
 
 var sorts = []struct{ key, name string }{
 	{"title", "Title"}, {"author", "Author"}, {"published", "Publication date"},
-	{"recent", "Recently added"}, {"length", "Word count"}, {"position", "Series position"},
+	{"recent", "Recently added"}, {"last-read", "Last read"}, {"length", "Word count"}, {"position", "Series position"},
 }
 
 func (c Catalog) Sorts() []Link {
@@ -274,6 +284,9 @@ func (c Catalog) Sorts() []Link {
 	q.Page = 1
 	var options []Link
 	for _, item := range sorts {
+		if item.key == "last-read" && !c.ShowLastRead {
+			continue
+		}
 		if item.key == "length" && len(c.Facets) == 0 {
 			continue
 		}

@@ -35,11 +35,15 @@ func (h *handler) handleWeb(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Cache-Control", "private, no-cache")
+	h.catalogCache(w)
 	api := strings.HasPrefix(r.URL.Path, "/api/")
 	q, err := parseQuery(library.Query{Shelf: library.Books, Page: 1, Limit: library.DefaultLimit}, r.URL.RawQuery, true)
 	if err != nil {
 		http.Error(w, "invalid catalog query", http.StatusBadRequest)
+		return
+	}
+	if !h.lib.AllowsReading(q) {
+		http.NotFound(w, r)
 		return
 	}
 	var view web.Catalog
