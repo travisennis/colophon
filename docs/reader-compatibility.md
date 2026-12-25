@@ -56,7 +56,14 @@ Tested Colophon `c89ce98` on December 24, 2026 with [Knossos revision 3b82029](h
 
 ### CrossPoint X3
 
-Physical test pending. The [CrossPoint OPDS guide](https://crosspointreader.com/guides/opds-catalogs) describes adding a server through Settings → Connectivity → OPDS Servers or the File Transfer settings page. Menu names may vary by firmware. Leave credentials empty on this test shelf. Record firmware, root access, pagination, artwork, acquisition, chapter rendering, search and live addition separately here.
+The [CrossPoint OPDS guide](https://crosspointreader.com/guides/opds-catalogs) describes adding a server through Settings → Connectivity → OPDS Servers or the File Transfer settings page. Menu names may vary by firmware. Leave credentials empty on this test shelf. The physical run used the 32-book shelf on a trusted LAN with the Slice 06 server (d202bbb). Firmware version pending.
+
+| Action | Result |
+| --- | --- |
+| Browse and paginate | Passed. The reader showed Beacon 30 and then Beacon 31 beyond the first page. Finding the pagination controls took some exploration. |
+| Download | Passed for Beacon 30. Beacon 31 was visible, but was not downloaded. |
+| Open chapter, view catalog artwork and search | Awaiting device observations. |
+| Live addition | Verified on the server. Without a restart, page two grew from two to three entries and Beacon 33 appeared first in Recently Added. Device refresh pending. |
 
 ## Baseline on the synthetic shelf
 

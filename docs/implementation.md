@@ -59,7 +59,7 @@ On an Apple M5, `go test -run '^$' -bench CoverPair -benchtime=3x ./internal/lib
 
 **Done when** a reader can open the root, navigate two pages, see a cover, download and open an EPUB, then find a newly added book. Test search where supported and retain browse paths for clients without search. Log any unsupported actions explicitly. Measure memory, feed size and image latency before tuning defaults. Do not mark hardware checks passed from automated tests alone.
 
-The [compatibility log](reader-compatibility.md) includes the generator, protocol checks, Knossos results and baseline measurements. Physical CrossPoint X3 verification remains open.
+The [compatibility log](reader-compatibility.md) includes the generator, protocol checks, Knossos results and baseline measurements. The CrossPoint X3 reached page two and downloaded Beacon 30. Chapter rendering, artwork, search availability and refresh still need device confirmation.
 
 ## [ ] 08 · Replace the monolithic web catalog
 
