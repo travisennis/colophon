@@ -59,6 +59,8 @@ On an Apple M5, `go test -run '^$' -bench CoverPair -benchtime=3x ./internal/lib
 
 **Done when** a reader can open the root, navigate two pages, see a cover, download and open an EPUB, then find a newly added book. Test search where supported and retain browse paths for clients without search. Log any unsupported actions explicitly. Measure memory, feed size and image latency before tuning defaults. Do not mark hardware checks passed from automated tests alone.
 
+The [compatibility log](reader-compatibility.md) includes the generator, protocol checks, Knossos results and baseline measurements. Physical CrossPoint X3 verification remains open.
+
 ## [ ] 08 · Replace the monolithic web catalog
 
 **Requires 05–06.** Embed templates, CSS and JavaScript. Implement a responsive cover grid, URL-backed search and filters, reversible sorts, book details, accessible pagination and download links. Use paged JSON for progressive enhancement and lazy image URLs. Keep readable HTML without JavaScript. Include source attribution for descriptions and separate author and translator credits.
