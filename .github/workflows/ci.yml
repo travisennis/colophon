@@ -1,5 +1,13 @@
 name: Check and package
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      source_tag:
+        description: Existing release tag to package with the current platform matrix
+        required: true
+        type: string
 permissions:
   contents: read
 jobs:
@@ -7,6 +15,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - name: Use tagged source with the current packager
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          TAG: ${{ inputs.source_tag }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          cp scripts/release.sh "$RUNNER_TEMP/release.sh"
+          git fetch --depth=1 origin "refs/tags/$TAG:refs/tags/$TAG"
+          git checkout --detach "refs/tags/$TAG"
+          mkdir -p dist
+          cp "$RUNNER_TEMP/release.sh" dist/release.sh
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -14,8 +33,13 @@ jobs:
       - run: go vet ./...
       - run: go test ./...
       - run: go test -race ./...
-      - run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+      - name: Package executables
+        env:
+          TAG: ${{ inputs.source_tag }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            dist/release.sh "$TAG"
+          elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             scripts/release.sh "$GITHUB_REF_NAME"
           else
             scripts/release.sh
@@ -34,6 +58,8 @@ jobs:
             target: linux-amd64
           - os: ubuntu-24.04-arm
             target: linux-arm64
+          - os: macos-15-intel
+            target: darwin-amd64
           - os: macos-15
             target: darwin-arm64
     runs-on: ${{ matrix.os }}

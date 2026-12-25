@@ -1,6 +1,6 @@
 # Installing Colophon
 
-Use a trusted build for Linux x86-64 (amd64), Linux ARM64 or Apple silicon (darwin-arm64). Verify the downloaded archive against the matching line in SHA256SUMS before extracting. For example, with the archive and manifest in one directory, substitute the actual version for vX.Y.Z.
+Use a trusted build for Linux x86-64 (amd64), Linux ARM64, Intel Mac (darwin-amd64) or Apple silicon (darwin-arm64). Verify the downloaded archive against the matching line in SHA256SUMS before extracting. For example, with the archive and manifest in one directory, substitute the actual version for vX.Y.Z.
 
 ```sh
 archive=colophon-vX.Y.Z-linux-amd64.tar.gz

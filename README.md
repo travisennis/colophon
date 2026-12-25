@@ -6,7 +6,7 @@ Colophon scans top-level EPUBs, preserves EPUB 2 and 3 publication metadata, ser
 
 ## Install
 
-On Apple silicon or Linux (x86-64 and ARM64), install from the
+On macOS (Intel and Apple silicon) or Linux (x86-64 and ARM64), install from the
 [Homebrew tap](https://github.com/travisennis/homebrew-tap).
 
 ```sh

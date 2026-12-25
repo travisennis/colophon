@@ -1,8 +1,10 @@
 # Release checks
 
-Run `scripts/release.sh` from a checkout for a local preview. For release builds, check out a clean vX.Y.Z tag and run `scripts/release.sh vX.Y.Z`. The script checks the tag against HEAD. Use Go 1.27, Bash, tar and shasum. Each dist/VERSION directory contains three archives and SHA256SUMS. Each archive contains one CGO-disabled executable, build metadata, the MIT license, notices from Go and linked modules, example configuration, optional services and [installation and recovery instructions](../packaging/INSTALL.md).
+Run `scripts/release.sh` from a checkout for a local preview. For release builds, check out a clean vX.Y.Z tag and run `scripts/release.sh vX.Y.Z`. The script checks the tag against HEAD. Use Go 1.27, Bash, tar and shasum. Each dist/VERSION directory contains four archives and SHA256SUMS. Each archive contains one CGO-disabled executable, build metadata, the MIT license, notices from Go and linked modules, example configuration, optional services and [installation and recovery instructions](../packaging/INSTALL.md).
 
-CI builds the archives once, then downloads, verifies and tests them on each target. Check all three jobs and review THIRD-PARTY.txt against build.txt before distributing. CI stores workflow artifacts only. Publishing a release is a separate decision.
+CI builds the archives once, then downloads, verifies and tests them on each target. Check all four platform jobs and review THIRD-PARTY.txt against build.txt before distributing. CI stores workflow artifacts only. Publishing a release is a separate decision.
+
+To add a platform to an existing release, dispatch “Check and package” on main with the original `source_tag`. CI runs the current packaging script against a clean checkout of that tag. Publish only the new platform archive and its own checksum file. Leave previously published assets unchanged.
 
 To reproduce, verify the manifest from the output directory with `shasum -a 256 -c SHA256SUMS`, extract the matching archive, then run from the checkout:
 

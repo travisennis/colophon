@@ -16,7 +16,7 @@ mkdir -p dist
 stage=$(mktemp -d dist/build.XXXXXXXX)
 trap 'rm -rf "$stage"' EXIT
 export CGO_ENABLED=0 COPYFILE_DISABLE=1
-for target in linux/amd64 linux/arm64 darwin/arm64; do
+for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
   export GOOS=${target%/*} GOARCH=${target#*/}
   name="colophon-$version-$GOOS-$GOARCH"
   dir="$stage/$name"
