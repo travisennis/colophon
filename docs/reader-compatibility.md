@@ -64,7 +64,7 @@ The [CrossPoint OPDS guide](https://crosspointreader.com/guides/opds-catalogs) d
 | Download | Passed for Beacon 30. Beacon 31 was visible, but was not downloaded. |
 | Open chapter | Passed. Beacon 30 opened on the X3 and displayed “The lighthouse flashes twice.” |
 | Catalog artwork | Passed. The X3 displayed covers while browsing. |
-| Search | The X3 offers catalog search. Confirm whether searching for `Beacon 31` returns the matching book. |
+| Search | Passed. Searching for `beacon 31` on the X3 returned Beacon 31. |
 | Live addition | Passed. The X3 showed Beacon 33 first in Recently Added after Colophon indexed it without restarting. |
 
 ## Baseline on the synthetic shelf

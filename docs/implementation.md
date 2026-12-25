@@ -53,13 +53,13 @@ See [SQLite qualification](sqlite.md) for the build and startup measurements. Re
 
 On an Apple M5, `go test -run '^$' -bench CoverPair -benchtime=3x ./internal/library` averaged 35.7 ms and 37.0 MiB allocated per pair for a synthetic solid 1200×1800 JPEG. This includes decoding, resizing and JPEG encoding. It excludes ZIP access, disk I/O and HTTP. Allocations measure total bytes allocated per operation. Reader latency and peak process memory remain Slice 07 checks.
 
-## [ ] 07 · Prove the reader workflow
+## [x] 07 · Prove the reader workflow
 
 **Requires 04–06. First OPDS milestone.** Add a repeatable compatibility checklist and synthetic test shelf. Validate namespace, relation, profile, update, identity and navigation rules against the linked specifications. Test with a general OPDS reader and a physical CrossPoint X3 on a trusted LAN. Record firmware, client version and observed limitations separately from conformance.
 
 **Done when** a reader can open the root, navigate two pages, see a cover, download and open an EPUB, then find a newly added book. Test search where supported and retain browse paths for clients without search. Log any unsupported actions explicitly. Measure memory, feed size and image latency before tuning defaults. Do not mark hardware checks passed from automated tests alone.
 
-The [compatibility log](reader-compatibility.md) includes the generator, protocol checks, Knossos results and baseline measurements. The CrossPoint X3 running firmware 2.1.0 reached page two, displayed covers, downloaded and opened Beacon 30, and showed Beacon 33 first in Recently Added without a server restart. The remaining check is a search for `Beacon 31` on the device.
+The [compatibility log](reader-compatibility.md) includes the generator, protocol checks, Knossos results and baseline measurements. The CrossPoint X3 running firmware 2.1.0 reached page two, displayed covers, downloaded and opened Beacon 30, and showed Beacon 33 first in Recently Added without a server restart. On-device search found Beacon 31.
 
 ## [ ] 08 · Replace the monolithic web catalog
 
