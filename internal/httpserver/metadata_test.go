@@ -24,10 +24,12 @@ type richEntry struct {
 	Languages    []string     `xml:"http://purl.org/dc/terms/ language"`
 	Publishers   []string     `xml:"http://purl.org/dc/terms/ publisher"`
 	Identifiers  []string     `xml:"http://purl.org/dc/terms/ identifier"`
-	Subjects     []string     `xml:"http://purl.org/dc/terms/ subject"`
-	Summary      string       `xml:"summary"`
-	Content      string       `xml:"content"`
-	Links        []atomLink   `xml:"link"`
+	Subjects     []struct {
+		Term string `xml:"term,attr"`
+	} `xml:"http://www.w3.org/2005/Atom category"`
+	Summary string     `xml:"summary"`
+	Content string     `xml:"content"`
+	Links   []atomLink `xml:"link"`
 }
 
 type richFeed struct {
@@ -138,7 +140,7 @@ func TestFeedCarriesVerifiedPublicationMetadata(t *testing.T) {
 	if len(entry.Identifiers) != 2 || entry.Identifiers[0] != "urn:isbn:9780000000000" || entry.Identifiers[1] != "12345" {
 		t.Fatalf("identifiers = %v", entry.Identifiers)
 	}
-	if len(entry.Subjects) != 1 || entry.Subjects[0] != "Fantasy" {
+	if len(entry.Subjects) != 1 || entry.Subjects[0].Term != "Fantasy" {
 		t.Fatalf("subjects = %v", entry.Subjects)
 	}
 	if entry.Summary != "Tom & friends" {

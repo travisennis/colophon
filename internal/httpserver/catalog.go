@@ -104,7 +104,7 @@ func (h *handler) handleCatalog(w http.ResponseWriter, r *http.Request) {
 	}
 	// Resolve the page first so If-None-Match: * cannot mask missing groups
 	// or out-of-range pages. Skip Atom serialization on a validator hit.
-	key := fmt.Sprintf("opds-v2\n%d\n%s\n%s\n%s", h.lib.Generation(), updated.Format(time.RFC3339Nano), media, href)
+	key := fmt.Sprintf("opds-v3\n%d\n%s\n%s\n%s", h.lib.Generation(), updated.Format(time.RFC3339Nano), media, href)
 	tag := fmt.Sprintf(`"%x"`, sha256.Sum256([]byte(key+"\n"+images.String())))
 	w.Header().Set("Cache-Control", "private, no-cache")
 	w.Header().Set("ETag", "W/"+tag)

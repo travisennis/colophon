@@ -23,8 +23,10 @@ type metadataEntry struct {
 	Languages   []string `xml:"http://purl.org/dc/terms/ language"`
 	Publishers  []string `xml:"http://purl.org/dc/terms/ publisher"`
 	Identifiers []string `xml:"http://purl.org/dc/terms/ identifier"`
-	Subjects    []string `xml:"http://purl.org/dc/terms/ subject"`
-	Rights      []string `xml:"http://purl.org/dc/terms/ rights"`
+	Subjects    []struct {
+		Term string `xml:"term,attr"`
+	} `xml:"http://www.w3.org/2005/Atom category"`
+	Rights []string `xml:"http://www.w3.org/2005/Atom rights"`
 
 	Summary string     `xml:"summary"`
 	Content string     `xml:"content"`
@@ -61,7 +63,7 @@ func TestBooksFeedEmitsBibliographicMetadata(t *testing.T) {
 			{Value: "978-0-14-143951-8", Scheme: "ISBN"},
 		},
 		Subjects: []string{"Classics", "Romance"},
-		Rights:   []string{"CC BY"},
+		Rights:   []string{"CC BY", "Second notice"},
 		Series: []epub.Series{
 			{Name: "Saga", Type: "series", PositionRaw: "2.5", Position: 2.5, HasPosition: true},
 			{Name: "Complete Works", Type: "set"},
@@ -104,7 +106,7 @@ func TestBooksFeedEmitsBibliographicMetadata(t *testing.T) {
 	if len(entry.Identifiers) != 2 || entry.Identifiers[0] != "urn:uuid:1" || entry.Identifiers[1] != "978-0-14-143951-8" {
 		t.Fatalf("identifiers = %v", entry.Identifiers)
 	}
-	if len(entry.Subjects) != 2 || entry.Subjects[0] != "Classics" || len(entry.Rights) != 1 {
+	if len(entry.Subjects) != 2 || entry.Subjects[0].Term != "Classics" || len(entry.Rights) != 1 || entry.Rights[0] != "CC BY\nSecond notice" {
 		t.Fatalf("subjects/rights = %v / %v", entry.Subjects, entry.Rights)
 	}
 	if len(entry.Authors) != 1 || entry.Authors[0].Name != "Ada & Bob" {

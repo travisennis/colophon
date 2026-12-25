@@ -55,6 +55,10 @@ type textXML struct {
 	Text string `xml:",chardata"`
 }
 
+type categoryXML struct {
+	Term string `xml:"term,attr"`
+}
+
 type entryXML struct {
 	Title        string      `xml:"title"`
 	ID           string      `xml:"id"`
@@ -63,12 +67,12 @@ type entryXML struct {
 	Authors      []authorXML `xml:"author,omitempty"`
 	Contributors []authorXML `xml:"contributor,omitempty"`
 
-	Issued      string   `xml:"http://purl.org/dc/terms/ issued,omitempty"`
-	Languages   []string `xml:"http://purl.org/dc/terms/ language,omitempty"`
-	Publishers  []string `xml:"http://purl.org/dc/terms/ publisher,omitempty"`
-	Identifiers []string `xml:"http://purl.org/dc/terms/ identifier,omitempty"`
-	Subjects    []string `xml:"http://purl.org/dc/terms/ subject,omitempty"`
-	Rights      []string `xml:"http://purl.org/dc/terms/ rights,omitempty"`
+	Issued      string        `xml:"http://purl.org/dc/terms/ issued,omitempty"`
+	Languages   []string      `xml:"http://purl.org/dc/terms/ language,omitempty"`
+	Publishers  []string      `xml:"http://purl.org/dc/terms/ publisher,omitempty"`
+	Identifiers []string      `xml:"http://purl.org/dc/terms/ identifier,omitempty"`
+	Categories  []categoryXML `xml:"category,omitempty"`
+	Rights      string        `xml:"rights,omitempty"`
 
 	Summary *textXML `xml:"summary,omitempty"`
 	Content *textXML `xml:"content,omitempty"`
@@ -95,8 +99,7 @@ func bookEntry(book library.Publication) entryXML {
 		Languages:    languagesOf(book),
 		Publishers:   publishersOf(book),
 		Identifiers:  identifiersOf(book),
-		Subjects:     append([]string(nil), book.Subjects...),
-		Rights:       append([]string(nil), book.Rights...),
+		Rights:       strings.Join(book.Rights, "\n"),
 		Content:      &textXML{Type: "text", Text: bookDescription(book)},
 		Links: []linkXML{{
 			Rel:    AcquisitionRelation,
@@ -104,6 +107,10 @@ func bookEntry(book library.Publication) entryXML {
 			Type:   library.EPUBMediaType,
 			Length: book.Size,
 		}},
+	}
+	// OPDS 1.2 §5.1 prefers Atom categories and a single Atom rights statement.
+	for _, subject := range book.Subjects {
+		entry.Categories = append(entry.Categories, categoryXML{Term: subject})
 	}
 	if book.Cover != nil && !book.Stale {
 		base := "/books/" + url.PathEscape(book.ID)
