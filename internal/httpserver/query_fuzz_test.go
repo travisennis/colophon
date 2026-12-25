@@ -1,8 +1,9 @@
 package httpserver
 
 import (
-	"github.com/travisennis/colophon/internal/library"
 	"testing"
+
+	"github.com/travisennis/colophon/internal/library"
 )
 
 func FuzzParseQuery(f *testing.F) {
@@ -11,8 +12,8 @@ func FuzzParseQuery(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, raw string) {
 		for _, browser := range []bool{false, true} {
-			q, err := parseQuery(library.Query{Shelf: library.Books, Page: 1, Limit: 30}, raw, browser)
-			if err == nil && (q.Page < 1 || q.Limit < 1 || q.Limit > 100) {
+			q, err := parseQuery(library.Query{Shelf: library.Books, Page: 1, Limit: library.DefaultLimit}, raw, browser)
+			if err == nil && (q.Page < 1 || q.Limit < 1 || q.Limit > library.MaxLimit) {
 				t.Fatalf("invalid paging: %+v", q)
 			}
 		}
