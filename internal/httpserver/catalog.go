@@ -26,15 +26,39 @@ func catalogQuery(r *http.Request) (library.Query, error) {
 	default:
 		return q, library.ErrNotFound
 	}
-	values, err := url.ParseQuery(r.URL.RawQuery)
+	return parseQuery(q, r.URL.RawQuery, false)
+}
+
+// Both presentations accept the same paging, text and ordering parameters.
+// The web form also encodes the current directory and group in the URL.
+func parseQuery(q library.Query, raw string, browser bool) (library.Query, error) {
+	values, err := url.ParseQuery(raw)
 	if err != nil {
 		return q, library.ErrQuery
 	}
 	for key, v := range values {
+		if browser && key == "q" && len(v) == 1 && strings.TrimSpace(v[0]) == "" {
+			continue
+		}
 		if len(v) != 1 || v[0] == "" {
 			return q, library.ErrQuery
 		}
 		switch key {
+		case "shelf":
+			if !browser {
+				return q, library.ErrQuery
+			}
+			q.Shelf = library.Shelf(v[0])
+		case "group":
+			if !browser {
+				return q, library.ErrQuery
+			}
+			q.GroupID = v[0]
+		case "reverse":
+			if v[0] != "1" {
+				return q, library.ErrQuery
+			}
+			q.Reverse = true
 		case "page":
 			q.Page, err = strconv.Atoi(v[0])
 		case "limit":
@@ -104,7 +128,7 @@ func (h *handler) handleCatalog(w http.ResponseWriter, r *http.Request) {
 	}
 	// Resolve the page first so If-None-Match: * cannot mask missing groups
 	// or out-of-range pages. Skip Atom serialization on a validator hit.
-	key := fmt.Sprintf("opds-v3\n%d\n%s\n%s\n%s", h.lib.Generation(), updated.Format(time.RFC3339Nano), media, href)
+	key := fmt.Sprintf("opds-v4\n%d\n%s\n%s\n%s", h.lib.Generation(), updated.Format(time.RFC3339Nano), media, href)
 	tag := fmt.Sprintf(`"%x"`, sha256.Sum256([]byte(key+"\n"+images.String())))
 	w.Header().Set("Cache-Control", "private, no-cache")
 	w.Header().Set("ETag", "W/"+tag)

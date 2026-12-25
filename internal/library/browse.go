@@ -34,6 +34,7 @@ type Query struct {
 	Text        string
 	Sort        string
 	Page, Limit int
+	Reverse     bool
 }
 
 func (q Query) Directory() bool {
@@ -55,7 +56,7 @@ func (q Query) Validate() error {
 	}
 	switch q.Sort {
 	case "":
-	case "title", "recent":
+	case "title", "recent", "author", "published":
 		if q.Directory() {
 			return ErrQuery
 		}
@@ -93,9 +94,10 @@ func (p Page) Pages() int {
 func (l *Library) Count() int        { return len(l.books) }
 func (l *Library) Generation() int64 { return l.generation }
 
-// Membership keys retain accents: search can fold two different names to
-// the same text without merging their author pages.
-func groupID(s Shelf, name string) string {
+// GroupID keeps accents so search can fold two names to the same text
+// without merging their author pages.
+func GroupID(s Shelf, name string) string {
+	name = strings.Join(strings.Fields(name), " ")
 	sum := sha256.Sum256([]byte(string(s) + "\x00" + strings.ToLower(name)))
 	return hex.EncodeToString(sum[:16])
 }
@@ -103,7 +105,7 @@ func groupID(s Shelf, name string) string {
 func memberships(p *Publication, s Shelf, visit func(string, epub.Series)) {
 	switch s {
 	case Authors:
-		for _, name := range p.Creators {
+		for _, name := range p.Authors() {
 			visit(name, epub.Series{})
 		}
 	case Subjects:
@@ -122,6 +124,7 @@ func memberships(p *Publication, s Shelf, visit func(string, epub.Series)) {
 type matchRow struct {
 	index    int
 	position epub.Series
+	key      string
 }
 
 // Browse filters and sorts lightweight references. Only the requested page
@@ -157,7 +160,7 @@ func (l *Library) Browse(q Query) (Page, error) {
 			if name == "" {
 				return
 			}
-			id := groupID(q.Shelf, name)
+			id := GroupID(q.Shelf, name)
 			if q.GroupID != "" {
 				if id == q.GroupID && !member {
 					if page.GroupName == "" {
@@ -184,6 +187,14 @@ func (l *Library) Browse(q Query) (Page, error) {
 			page.Groups[index].Count++
 		})
 		if !q.Directory() && matches && (q.GroupID == "" || member) {
+			switch q.Sort {
+			case "author":
+				row.key = pub.authorSort()
+			case "published":
+				if d := pub.PublicationDate; d != nil && d.Year > 0 {
+					row.key = d.Format()
+				}
+			}
 			rows = append(rows, row)
 		}
 	}
@@ -207,20 +218,89 @@ func (l *Library) Browse(q Query) (Page, error) {
 			}
 			return cmp.Compare(a.ID, b.ID)
 		})
+		if q.Reverse {
+			slices.Reverse(page.Groups)
+		}
 		page.Groups = page.Groups[start:end]
 		return page, nil
 	}
 	// The snapshot already has title and edition ID as stable tie-breakers.
-	switch {
-	case q.Sort == "recent" || (q.Sort == "" && q.Shelf == Recent):
+	switch q.Order() {
+	case "title":
+		if q.Reverse {
+			slices.Reverse(rows)
+		}
+	case "recent":
 		slices.SortStableFunc(rows, func(a, b matchRow) int {
+			if q.Reverse {
+				a, b = b, a
+			}
 			return l.books[b.index].pub.Added.Compare(l.books[a.index].pub.Added)
 		})
-	case q.Sort == "position" || (q.Sort == "" && q.Shelf == Series):
-		slices.SortStableFunc(rows, func(a, b matchRow) int { return epub.CompareSeriesPosition(a.position, b.position) })
+	case "position":
+		slices.SortStableFunc(rows, func(a, b matchRow) int {
+			if q.Reverse && a.position.HasPosition && b.position.HasPosition {
+				a, b = b, a
+			}
+			return epub.CompareSeriesPosition(a.position, b.position)
+		})
+	case "author", "published":
+		slices.SortStableFunc(rows, func(a, b matchRow) int {
+			if a.key == "" || b.key == "" {
+				return cmp.Compare(b.key, a.key)
+			}
+			if q.Reverse {
+				return cmp.Compare(b.key, a.key)
+			}
+			return cmp.Compare(a.key, b.key)
+		})
 	}
 	for _, row := range rows[start:end] {
 		page.Books = append(page.Books, l.visiblePublication(row.index))
 	}
 	return page, nil
+}
+
+// Order resolves the default ordering of a shelf before reversing it.
+func (q Query) Order() string {
+	if q.Sort != "" {
+		return q.Sort
+	}
+	if q.Shelf == Recent {
+		return "recent"
+	}
+	if q.Shelf == Series && !q.Directory() {
+		return "position"
+	}
+	return "title"
+}
+
+// Authors respects explicit roles even when a translator is an OPF creator.
+func (p *Publication) Authors() []string {
+	if len(p.People) == 0 {
+		return p.Creators
+	}
+	var names []string
+	for _, person := range p.People {
+		if person.RoleLabel() == "author" {
+			names = append(names, person.Name)
+		}
+	}
+	return names
+}
+
+// Honor the primary author's declared filing name when present.
+func (p *Publication) authorSort() string {
+	for _, person := range p.People {
+		if person.RoleLabel() == "author" {
+			if person.FileAs != "" {
+				return NormalizeText(person.FileAs)
+			}
+			return NormalizeText(person.Name)
+		}
+	}
+	if len(p.People) == 0 && len(p.Creators) > 0 {
+		return NormalizeText(p.Creators[0])
+	}
+	return ""
 }

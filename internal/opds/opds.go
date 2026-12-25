@@ -82,12 +82,20 @@ type entryXML struct {
 
 func bookEntry(book library.Publication) entryXML {
 	authors := make([]authorXML, 0, len(book.Creators))
-	for _, creator := range book.Creators {
+	for _, creator := range book.Authors() {
 		authors = append(authors, authorXML{Name: creator})
 	}
 	contributors := make([]authorXML, 0, len(book.Contributors))
-	for _, contributor := range book.Contributors {
-		contributors = append(contributors, authorXML{Name: contributor})
+	if len(book.People) == 0 {
+		for _, contributor := range book.Contributors {
+			contributors = append(contributors, authorXML{Name: contributor})
+		}
+	} else {
+		for _, person := range book.People {
+			if person.RoleLabel() != "author" {
+				contributors = append(contributors, authorXML{Name: person.Name})
+			}
+		}
 	}
 	entry := entryXML{
 		Title:        book.Title,
@@ -175,20 +183,18 @@ func bookDescription(book library.Publication) string {
 	if book.Stale {
 		parts = append(parts, "Temporarily unavailable")
 	}
-	if len(book.Creators) > 0 {
-		parts = append(parts, "by "+strings.Join(book.Creators, ", "))
+	if authors := book.Authors(); len(authors) > 0 {
+		parts = append(parts, "by "+strings.Join(authors, ", "))
 	} else {
 		parts = append(parts, "by unknown author")
 	}
-	usedPeople := false
 	for _, person := range book.People {
-		if person.Kind != epub.PersonContributor {
+		if person.RoleLabel() == "author" {
 			continue
 		}
-		usedPeople = true
 		parts = append(parts, contributorPhrase(person))
 	}
-	if !usedPeople && len(book.Contributors) > 0 {
+	if len(book.People) == 0 && len(book.Contributors) > 0 {
 		parts = append(parts, "contributors: "+strings.Join(book.Contributors, ", "))
 	}
 	for _, membership := range book.Series {

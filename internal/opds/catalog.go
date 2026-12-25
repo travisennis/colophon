@@ -44,6 +44,9 @@ func Href(q library.Query) string {
 	if q.Sort != "" {
 		v.Set("sort", q.Sort)
 	}
+	if q.Reverse {
+		v.Set("reverse", "1")
+	}
 	if q.Page > 1 {
 		v.Set("page", strconv.Itoa(q.Page))
 	}
@@ -61,7 +64,7 @@ func feedID(q library.Query) string {
 	if q.GroupID != "" {
 		id += ":" + q.GroupID
 	}
-	if q.Text != "" || q.Sort != "" {
+	if q.Text != "" || q.Sort != "" || q.Reverse {
 		q.Page, q.Limit = 1, library.DefaultLimit
 		hash := sha256.Sum256([]byte(Href(q)))
 		id += fmt.Sprintf(":%x", hash[:16])
@@ -103,7 +106,7 @@ func Feed(p library.Page, updated time.Time) ([]byte, error) {
 	if q.GroupID != "" {
 		title += " — " + p.GroupName
 		up := q
-		up.GroupID, up.Sort, up.Page = "", "", 1
+		up.GroupID, up.Sort, up.Page, up.Reverse = "", "", 1, false
 		parent = Href(up)
 	}
 	if q.Text != "" {
@@ -111,6 +114,9 @@ func Feed(p library.Page, updated time.Time) ([]byte, error) {
 	}
 	if q.Sort != "" {
 		title += " — sorted by " + q.Sort
+	}
+	if q.Reverse {
+		title += " — reversed"
 	}
 	media := MediaType(q)
 	f := newFeed(feedID(q), title, Href(q), media, updated)

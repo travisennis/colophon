@@ -52,3 +52,36 @@ func TestBrowseRecentAndFilteredGroups(t *testing.T) {
 		}
 	}
 }
+
+func TestReversibleBookOrders(t *testing.T) {
+	dir := t.TempDir()
+	for _, spec := range []struct{ title, name, fileAs, date, position string }{
+		{"One", "Zed Green", "Green, Zed", "2015", "2.5"},
+		{"Two", "Amy Smith", "Smith, Amy", "1980", "10"},
+		{"Three", "", "", "", ""},
+	} {
+		b := epubtest.Book{Title: spec.title, Series: []epubtest.SeriesSpec{{Type: "series", Name: "Orbit", Position: spec.position}}}
+		if spec.name != "" {
+			b.CreatorSpecs = []epubtest.PersonSpec{{Name: spec.name, Role: "aut", FileAs: spec.fileAs}}
+			b.Dates = []epubtest.DateSpec{{Text: spec.date}}
+		}
+		writeBook(t, dir, spec.title+".epub", b)
+	}
+	l := openLibrary(t, dir)
+	for _, order := range []string{"author", "published", "position"} {
+		for _, reverse := range []bool{false, true} {
+			q := library.Query{Shelf: library.Series, GroupID: library.GroupID(library.Series, "Orbit"), Sort: order, Page: 1, Limit: 3, Reverse: reverse}
+			p, err := l.Browse(q)
+			if err != nil || len(p.Books) != 3 {
+				t.Fatalf("%s books %d, err %v", order, len(p.Books), err)
+			}
+			want := "One"
+			if (order == "published") != reverse {
+				want = "Two"
+			}
+			if p.Books[0].Title != want || p.Books[2].Title != "Three" {
+				t.Errorf("%s reversed=%v got %s ... %s", order, reverse, p.Books[0].Title, p.Books[2].Title)
+			}
+		}
+	}
+}
