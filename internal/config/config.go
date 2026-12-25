@@ -14,10 +14,41 @@ import (
 	"unicode/utf8"
 )
 
+// Reading requires explicit exposure independently of source paths.
+type Reading struct {
+	HistoryCSV, ShortlistCSV, SetAsideCSV, RatingsCSV, AliasesJSON, ExposeReading string
+}
+
+func (r Reading) Enabled(name string) bool {
+	return strings.Contains(","+r.ExposeReading+",", ","+name+",")
+}
+
+// Active discards paths unrelated to the explicitly exposed views.
+func (r Reading) Active() Reading {
+	if !r.Enabled("shortlist") {
+		r.ShortlistCSV = ""
+	}
+	if !r.Enabled("ratings") {
+		r.RatingsCSV = ""
+	}
+	if !r.Enabled("read") && !r.Enabled("unread") && !r.Enabled("uncertain") && !r.Enabled("history") {
+		r.HistoryCSV = ""
+	}
+	if !r.Enabled("set-aside") && !r.Enabled("uncertain") {
+		r.SetAsideCSV = ""
+	}
+	if r.HistoryCSV == "" && r.SetAsideCSV == "" && r.RatingsCSV == "" {
+		r.AliasesJSON = ""
+	}
+	return r
+}
+
 // Config holds the optional settings from a configuration file. A zero value
 // means the setting was omitted; an empty LibraryCSV disables the book-agent
 // CSV source.
 type Config struct {
+	Reading
+
 	Listen         string
 	CacheDir       string
 	RescanInterval time.Duration
@@ -67,6 +98,11 @@ func Load(path string) (Config, error) {
 	if cfg.LibraryCSV != "" {
 		cfg.LibraryCSV = resolvePath(baseDir, cfg.LibraryCSV)
 	}
+	for _, path := range []*string{&cfg.HistoryCSV, &cfg.ShortlistCSV, &cfg.SetAsideCSV, &cfg.RatingsCSV, &cfg.AliasesJSON} {
+		if *path != "" {
+			*path = resolvePath(baseDir, *path)
+		}
+	}
 	return cfg, nil
 }
 
@@ -97,7 +133,7 @@ func parse(data []byte) (Config, error) {
 			return Config{}, errors.New("expected an object key")
 		}
 		switch key {
-		case "listen", "cacheDir", "rescanInterval", "libraryCSV":
+		case "listen", "cacheDir", "rescanInterval", "libraryCSV", "historyCSV", "shortlistCSV", "setAsideCSV", "ratingsCSV", "aliasesJSON", "exposeReading":
 		default:
 			return Config{}, fmt.Errorf("unknown key %q", key)
 		}
@@ -130,6 +166,32 @@ func parse(data []byte) (Config, error) {
 				return Config{}, fmt.Errorf("key %q must be positive", key)
 			}
 			cfg.RescanInterval = interval
+		case "historyCSV":
+			cfg.HistoryCSV = value
+		case "shortlistCSV":
+			cfg.ShortlistCSV = value
+		case "setAsideCSV":
+			cfg.SetAsideCSV = value
+		case "ratingsCSV":
+			cfg.RatingsCSV = value
+		case "aliasesJSON":
+			cfg.AliasesJSON = value
+		case "exposeReading":
+			names := strings.Split(value, ",")
+			for i, name := range names {
+				name = strings.TrimSpace(name)
+				switch name {
+				case "read", "unread", "uncertain", "history", "shortlist", "set-aside", "ratings":
+				default:
+					return Config{}, errors.New("invalid reading view")
+				}
+				if seen["view:"+name] {
+					return Config{}, errors.New("duplicate reading view")
+				}
+				seen["view:"+name] = true
+				names[i] = name
+			}
+			cfg.ExposeReading = strings.Join(names, ",")
 		case "libraryCSV":
 			cfg.LibraryCSV = value
 		}

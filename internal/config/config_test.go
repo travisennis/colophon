@@ -412,3 +412,23 @@ func TestLoadMissingFile(t *testing.T) {
 		t.Fatalf("Load returned %+v on error, want zero Config", got)
 	}
 }
+
+func TestReadingRequiresExplicitExposure(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.json")
+	load := func(text string) (config.Config, error) { return config.Load(writeFile(t, path, []byte(text))) }
+	c, err := load(`{"historyCSV":"log","ratingsCSV":"ratings","shortlistCSV":"short","aliasesJSON":"aliases"}`)
+	if err != nil || c.Reading.Active() != (config.Reading{}) {
+		t.Fatal(c, err)
+	}
+	c, err = load(`{"historyCSV":"log","ratingsCSV":"ratings","shortlistCSV":"short","aliasesJSON":"aliases","exposeReading":"read, shortlist"}`)
+	got := c.Reading.Active()
+	if err != nil || got.HistoryCSV != filepath.Join(dir, "log") || got.ShortlistCSV != filepath.Join(dir, "short") || got.AliasesJSON != filepath.Join(dir, "aliases") || got.RatingsCSV != "" || got.Enabled("unread") {
+		t.Fatal(got, err)
+	}
+	for _, v := range []string{"read,read", "all", "Read", "ratings,", "shortlist,,read"} {
+		if _, err := load(`{"exposeReading":"` + v + `"}`); err == nil {
+			t.Fatal(v)
+		}
+	}
+}
