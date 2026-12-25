@@ -42,7 +42,7 @@ func TestLiveRefreshAndRecovery(t *testing.T) {
 	if get("/healthz").Code != 200 {
 		t.Fatal("liveness")
 	}
-	for _, path := range []string{"/readyz", "/opds", "/opds/books", "/books/missing/download"} {
+	for _, path := range []string{"/readyz", "/", "/api/books", "/opds", "/opds/books", "/books/missing/download"} {
 		w := get(path)
 		if w.Code != 503 || w.Header().Get("Retry-After") == "" {
 			t.Fatal(path, w.Code)

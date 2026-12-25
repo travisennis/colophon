@@ -45,6 +45,10 @@ func catalogHandler(current func() *library.Library) http.Handler {
 	mount("GET /books/{id}/download", (*handler).handleDownload)
 	mount("GET /books/{id}/cover", imageHandler(library.CoverImage))
 	mount("GET /books/{id}/thumbnail", imageHandler(library.Thumbnail))
+	mux.HandleFunc("GET /assets/{name}", asset)
+	for _, route := range []string{"GET /{$}", "GET /books/{id}", "GET /api/books", "GET /api/books/{id}"} {
+		mount(route, (*handler).handleWeb)
+	}
 	return mux
 }
 

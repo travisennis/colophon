@@ -1,0 +1,133 @@
+:root {
+  --ink:#242824; --soft:#65675f; --line:#dcdcd2; --red:#aa3922;
+  --paper:#faf9f5; --serif:Georgia,"Times New Roman",serif;
+  color:var(--ink); background:var(--paper); font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+}
+* {box-sizing:border-box}
+[hidden] {display:none!important}
+body,h1,h2,p,ul,dd {margin:0}
+body {min-height:100vh; display:flex; flex-direction:column}
+main {flex:1; padding-block:42px 60px}
+.wrap {width:min(90%,1320px); margin-inline:auto}
+a,button,summary {color:inherit; text-decoration:none; cursor:pointer}
+button,input,summary {background:none; border:none; padding:0; font:inherit; color:inherit}
+button,.icon,.save {display:grid; place-items:center; width:40px; height:40px}
+svg {width:19px; height:19px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round}
+:focus-visible {outline:3px solid #24798d; outline-offset:3px}
+.skip {position:fixed; top:-100px; background:white; padding:10px; z-index:10}
+.skip:focus {top:0}
+header {border-bottom:1px solid var(--line)}
+.bar,.brand,nav,form,.tools,.views,.heading,.toolbar,summary,.primary,footer {display:flex; align-items:center}
+.bar {min-height:82px; gap:clamp(30px,5vw,80px)}
+.brand {font:bold 29px var(--serif); letter-spacing:-1.4px; gap:10px}
+.brand svg {width:31px; height:34px; fill:var(--red); stroke:none}
+.bar nav {align-self:stretch; gap:clamp(18px,2.4vw,36px); color:var(--soft); font-size:14px; font-weight:500}
+.bar nav a {height:100%; display:flex; align-items:center; position:relative}
+.bar nav [aria-current] {color:var(--ink); font-weight:650}
+.bar nav [aria-current]:after {content:""; position:absolute; bottom:-1px; height:3px; background:var(--red); width:100%}
+form {position:relative; margin-left:auto; width:clamp(235px,26vw,355px); background:#fff; border:1px solid var(--line); border-radius:9px}
+form:focus-within {border-color:#24798d; box-shadow:0 0 0 2px #24798d33}
+form button {flex-shrink:0; color:var(--soft)}
+input[type=search] {min-width:0; width:100%; padding-right:12px; height:40px; outline:none}
+.menu,#matches {position:absolute; right:0; top:calc(100% + 6px); min-width:180px; padding:6px; border-radius:9px; border:1px solid var(--line); background:white; box-shadow:0 9px 30px #211e181a; z-index:3}
+#matches {width:100%; max-height:55vh; overflow:auto; font-size:14px}
+#matches small {display:block}
+.menu a,#matches a,#matches p {display:block; padding:9px; overflow-wrap:anywhere; border-radius:5px}
+.menu a:hover,#matches a:hover,[aria-pressed=true] {background:#ecebe4}
+.menu [aria-current],a:hover,button:hover,summary:hover {color:var(--red)}
+.toolbar,footer {justify-content:space-between; gap:16px}
+.toolbar {margin-bottom:30px; flex-wrap:wrap}
+.heading {gap:14px; min-width:0}
+h1 {font:normal clamp(34px,3.5vw,50px)/1.1 var(--serif); letter-spacing:-.038em}
+.count {padding:3px 11px; border-radius:24px; background:#edece5; font-size:14px; color:#57594f; font-variant-numeric:tabular-nums}
+.tools {font-size:14px; color:var(--soft); gap:5px}
+details {position:relative}
+summary {gap:6px; list-style:none; min-height:40px}
+summary::-webkit-details-marker {display:none}
+summary b {color:var(--ink); font-weight:600}
+summary svg {width:16px}
+.flip {transform:scaleY(-1)}
+.views {border-left:1px solid var(--line); padding-left:14px; margin-left:6px; gap:3px}
+.views button {border-radius:7px}
+.views [aria-pressed=true] {color:var(--ink)}
+.filter {margin:-8px 0 28px}
+.filter a,.subject {display:inline-block; padding:5px 12px; border-radius:20px; background:#eeede7; font-size:14px}
+.filter a {margin-left:10px}
+ul {list-style:none; padding:0}
+.shelf {display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:36px clamp(18px,2.4vw,36px)}
+.shelf li {position:relative; min-width:0}
+.book {display:block}
+.jacket {position:relative; aspect-ratio:2/3; display:grid; place-items:center; overflow:hidden; isolation:isolate; border-radius:3px 6px 6px 3px; background:#34514e; color:#fff9e9; box-shadow:0 2px 3px #29211626,0 7px 14px -5px #29211642}
+li:nth-child(3n+2) .jacket {background:#874633}
+li:nth-child(3n) .jacket {background:#49556a}
+.jacket span {position:absolute; inset:8%; display:grid; align-content:center; text-align:center; font:clamp(16px,1.7vw,26px)/1.15 var(--serif); border-block:1px solid #fffa; overflow:hidden}
+.jacket img {position:absolute; width:100%; height:100%; object-fit:contain; background:#e9e7df}
+.jacket:after {position:absolute; inset:0; content:""; box-shadow:inset 0 0 0 1px #201b1712; background:linear-gradient(90deg,#0002,transparent 3%,#fff2 4%,#0001 5%,transparent 7%)}
+.book:hover .jacket {box-shadow:0 5px 8px #29211630,0 13px 22px -5px #29211645}
+.caption {padding:14px 29px 0 0}
+h1,h2,p,.info,.directory,.jacket {overflow-wrap:anywhere}
+.caption h2 {font:600 16px/1.3 var(--serif)}
+.caption p,small,footer,.pages {color:var(--soft); font-size:14px}
+.caption p {margin-top:4px; line-height:1.4}
+.save {position:absolute; bottom:0; right:-8px}
+.save {color:var(--soft)}
+.shelf.list {display:block}
+.list li {border-top:1px solid var(--line); padding:14px 0}
+.list .book {display:flex; gap:20px; align-items:center}
+.list .jacket {width:60px; flex-shrink:0}
+.list .jacket span {font-size:11px}
+.list .caption {padding:0 42px 0 0}
+.list h2 {font-size:21px}
+.list .save {top:calc(50% - 20px); bottom:auto; right:0}
+.directory {display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr)); gap:0 32px}
+.directory a {display:flex; justify-content:space-between; gap:12px; border-top:1px solid var(--line); padding:18px 0; font:21px var(--serif)}
+.directory span {white-space:nowrap; color:var(--soft); font:15px/1.5 system-ui}
+.pages {display:grid; grid-template-columns:1fr auto 1fr; margin-top:45px; border-top:1px solid var(--line); padding-top:20px}
+.pages a {padding:10px 0; color:var(--red); font-weight:600}
+.pages a:last-child {justify-self:end}
+.empty {text-align:center; padding:12vh 0}
+.empty h2,section h2 {font:normal 26px var(--serif); margin-bottom:12px}
+.empty a,.authors a:hover,.back:hover {text-decoration:underline}
+footer {border-top:1px solid var(--line); padding-block:22px}
+.back {display:inline-block; margin-bottom:25px; color:var(--soft)}
+.detail {display:grid; grid-template-columns:minmax(180px,30%) minmax(0,1fr); max-width:1000px; margin:14px auto; gap:clamp(38px,7vw,95px)}
+.art {text-align:center}
+.primary {justify-content:center; gap:10px; background:var(--red); color:white; border-radius:8px; margin:24px 0 8px; padding:14px; font-weight:600}
+.primary:hover {background:#862712; color:white}
+.authors {font:24px/1.4 var(--serif); margin:14px 0 5px}
+.series {display:block; color:var(--red); margin-bottom:10px}
+.info section,dl {border-top:1px solid var(--line); margin-top:26px; padding-top:24px}
+.description {white-space:pre-line; font:18px/1.65 var(--serif); margin-bottom:12px}
+dl {display:grid; grid-template-columns:auto minmax(0,1fr); gap:14px 28px}
+dt {color:var(--soft)}
+.subject {margin:0 4px 4px 0}
+@media(max-width:1120px){.shelf{grid-template-columns:repeat(5,minmax(0,1fr))}}
+@media(max-width:940px){
+  .shelf{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .bar{flex-wrap:wrap; gap:12px; padding-top:15px}
+  .bar nav{order:3; width:100%; height:44px; gap:32px}
+  form{width:44%}
+}
+@media(max-width:720px){
+  .shelf{grid-template-columns:repeat(3,minmax(0,1fr))}
+  main{padding-block:28px}
+  .detail{display:flex; flex-direction:column; gap:24px}
+  .art{width:min(65%,245px); align-self:center}
+}
+@media(max-width:560px){
+  .shelf{grid-template-columns:repeat(2,minmax(0,1fr)); gap:26px 18px}
+  .bar{gap:9px}
+  .brand{font-size:26px}
+  form{width:100%}
+  input[type=search]{font-size:16px}
+  .bar nav{justify-content:space-between; gap:6px}
+  .toolbar{gap:12px; margin-bottom:18px}
+  .tools{width:100%; gap:0}
+  .views{margin-left:auto; padding-left:5px}
+  .menu{left:0; right:auto}
+  .caption{padding-right:0}
+  .shelf:not(.list) .save{position:static; display:flex; gap:5px; width:max-content; font-size:13px}
+  .shelf:not(.list) .save:after{content:"EPUB"}
+  .save svg{width:16px}
+  .pages{font-size:13px}
+}

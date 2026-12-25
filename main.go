@@ -94,6 +94,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		MaxHeaderBytes:    1 << 20,
 	}
 	fmt.Fprintf(out, "Catalog: http://%s/opds\n", ln.Addr())
+	fmt.Fprintf(out, "Library: http://%s/\n", ln.Addr())
 	fmt.Fprintf(out, "Health check: http://%s/healthz\n", ln.Addr())
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ln) }()

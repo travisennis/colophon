@@ -275,7 +275,7 @@ func TestEmptyDirectoryFeedsAndUnknownIDs(t *testing.T) {
 	for _, path := range []string{
 		"/books/urn:colophon:edition:unknown/download",
 		"/books/does-not-exist/download",
-		"/",
+		"/missing",
 		"/book.epub",
 		"/opds/unknown",
 	} {

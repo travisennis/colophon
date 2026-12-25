@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} · Colophon</title>
+<link rel="stylesheet" href="/assets/catalog.css">
+<link rel="alternate" type="application/atom+xml;profile=opds-catalog;kind=navigation" href="/opds" title="OPDS">
+<script defer src="/assets/catalog.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="wrap bar">
+<a class="brand" href="/"><svg viewBox="0 0 34 34" aria-hidden="true"><path d="M2 4h6v26H2zm8 0h6v26h-6zm8 2 6-2 8 24-6 2z"/></svg>Colophon</a>
+<nav aria-label="Library">
+<a href="/" {{if or (eq .Query.Shelf "books") (eq .Query.Shelf "recent") (eq .Query.Shelf "search")}}aria-current="page"{{end}}>Books</a>
+<a href="/?shelf=authors" {{if eq .Query.Shelf "authors"}}aria-current="page"{{end}}>Authors</a>
+<a href="/?shelf=series" {{if eq .Query.Shelf "series"}}aria-current="page"{{end}}>Series</a>
+<a href="/?shelf=subjects" {{if eq .Query.Shelf "subjects"}}aria-current="page"{{end}}>Subjects</a>
+</nav>
+<form role="search" action="/" method="get" autocomplete="off">
+{{if not .Detail}}
+{{if ne .Query.Shelf "books"}}<input type="hidden" name="shelf" value="{{.Query.Shelf}}">{{end}}
+{{with .Query.GroupID}}<input type="hidden" name="group" value="{{.}}">{{end}}
+{{with .Query.Sort}}<input type="hidden" name="sort" value="{{.}}">{{end}}
+{{if .Query.Reverse}}<input type="hidden" name="reverse" value="1">{{end}}
+{{if ne .Limit 30}}<input type="hidden" name="limit" value="{{.Limit}}">{{end}}
+{{end}}
+<button aria-label="Search" type="submit"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg></button>
+<input type="search" name="q" placeholder="Search books, authors…" aria-label="Search books, authors or subjects" value="{{if not .Detail}}{{.Query.Text}}{{end}}">
+<div id="matches" aria-live="polite" hidden></div>
+</form>
+</div></header>
+<main class="wrap" id="main">
+{{if .Detail}}
+<a class="back" href="{{.Back}}">← Back to library</a>
+{{with .Detail}}
+<article class="detail">
+<div class="art">
+<div class="jacket"><span>{{.Title}}</span>{{with .Cover}}<img src="{{.}}" alt="">{{end}}</div>
+{{if .Download}}<a class="primary" href="{{.Download}}" download>{{template "download"}} Download EPUB</a><small>{{size .Size}}</small>{{else}}<p>Temporarily unavailable</p>{{end}}
+</div>
+<div class="info">
+{{range .Series}}<a href="{{.URL}}" class="series">{{.Name}}</a>{{end}}
+<h1>{{.Title}}</h1>{{if .TitleFallback}}<small>Title from filename</small>{{end}}
+{{if .AuthorLinks}}<p class="authors">{{range $i,$a:=.AuthorLinks}}{{if $i}}, {{end}}<a href="{{$a.URL}}">{{$a.Name}}</a>{{end}}</p>{{else}}<p>Unknown author</p>{{end}}
+{{with .Translators}}<p>Translated by {{join . ", "}}</p>{{end}}
+{{if .Description}}<section><h2>About this book</h2><p class="description">{{.Description}}</p><small>Source · {{.DescriptionSource}} metadata</small></section>{{end}}
+<dl>
+{{with .Publishers}}<dt>Publisher</dt><dd>{{join . ", "}}</dd>{{end}}
+{{with .Published}}<dt>Published</dt><dd>{{.}}</dd>{{end}}
+{{with .Languages}}<dt>Language</dt><dd>{{join . ", "}}</dd>{{end}}
+{{with .Identifiers}}<dt>Identifiers</dt><dd>{{range .}}<div>{{.}}</div>{{end}}</dd>{{end}}
+{{with .Subjects}}<dt>Subjects</dt><dd>{{range .}}<a class="subject" href="{{.URL}}">{{.Name}}</a>{{end}}</dd>{{end}}
+</dl>
+</div></article>
+{{end}}
+{{else}}
+{{if .Back}}<a class="back" href="{{.Back}}">← All {{.Query.Shelf}}</a>{{end}}
+<div class="toolbar">
+<div class="heading"><h1>{{.Title}}</h1><span class="count">{{.Total}}</span></div>
+<div class="tools">
+{{if not .Query.Directory}}
+<details><summary>Sort by <b>{{.SortName}}</b> <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 8 5 5 5-5"/></svg></summary>
+<div class="menu">{{range .Sorts}}<a href="{{.URL}}" {{if eq .Name $.SortName}}aria-current="true"{{end}}>{{.Name}}</a>{{end}}</div></details>
+{{end}}
+<a href="{{.Reverse}}" class="icon" aria-label="Reverse sort order" title="Reverse sort order"><svg viewBox="0 0 24 24" aria-hidden="true" {{if .Query.Reverse}}class="flip"{{end}}><path d="M6 3v17m-4-4 4 4 4-4M12 5h10m-10 6h7m-7 6h4"/></svg></a>
+{{if not .Query.Directory}}<div class="views" hidden>
+<button aria-label="Grid view" aria-pressed="true" data-view="grid"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 0h7v7h-7z"/></svg></button>
+<button aria-label="List view" aria-pressed="false" data-view="list"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h2m4 0h12M3 12h2m4 0h12M3 19h2m4 0h12"/></svg></button>
+</div>{{end}}
+</div></div>
+{{if .Query.Text}}<p class="filter">Matching “{{.Query.Text}}” <a href="{{.Clear}}">Clear search ×</a></p>{{end}}
+{{if .Groups}}
+<ul class="directory">{{range .Groups}}<li><a href="{{.URL}}">{{.Name}}<span>{{.Count}} →</span></a></li>{{end}}</ul>
+{{else if .Books}}
+<ul class="shelf">{{range .Books}}
+<li><a class="book" href="{{.URL}}">
+<div class="jacket" aria-hidden="true"><span>{{.Title}}</span>{{if .Thumbnail}}<img src="{{.Thumbnail}}" srcset="{{.Cover}} 2x" loading="lazy" decoding="async" alt="">{{end}}</div>
+<div class="caption"><h2>{{.Title}}</h2>{{if .TitleFallback}}<small>Title from filename</small>{{end}}<p>{{if .Authors}}{{join .Authors ", "}}{{else}}Unknown author{{end}}</p>{{with .Translators}}<p class="translator">Translated by {{join . ", "}}</p>{{end}}</div></a>
+{{if .Download}}<a class="save" href="{{.Download}}" download aria-label="Download {{.Title}} as EPUB" title="Download EPUB">{{template "download"}}</a>{{else}}<small>Temporarily unavailable</small>{{end}}
+</li>{{end}}</ul>
+{{else}}
+<section class="empty">{{if .Query.Text}}<h2>No matches found</h2><a href="{{.Clear}}">Clear search</a>{{else if .Query.Directory}}<h2>No {{.Query.Shelf}} yet</h2><a href="/">Browse all books</a>{{else}}<h2>Your library is empty</h2><p>Add EPUB files to your library folder to see them here.</p>{{end}}</section>
+{{end}}
+{{if gt .Pages 1}}
+<nav class="pages" aria-label="Pagination">{{if .Previous}}<a rel="prev" href="{{.Previous}}">← Previous</a>{{else}}<span></span>{{end}}
+<span>Page {{.Page}} of {{.Pages}}</span>{{if .Next}}<a rel="next" href="{{.Next}}">Next →</a>{{end}}</nav>
+{{end}}
+{{end}}
+</main>
+<footer class="wrap"><span>Colophon</span><a href="/opds">OPDS catalog ↗</a></footer>
+</body></html>
+{{define "download"}}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>{{end}}

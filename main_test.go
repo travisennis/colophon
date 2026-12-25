@@ -215,7 +215,7 @@ func TestRoutes(t *testing.T) {
 	}
 	defer lib.Close()
 	handler := httpserver.New(lib)
-	for path, want := range map[string]int{"/healthz": 200, "/": 404, "/book.epub": 404, "/opds": 200, "/opds/books": 200} {
+	for path, want := range map[string]int{"/healthz": 200, "/": 200, "/api/books": 200, "/book.epub": 404, "/opds": 200, "/opds/books": 200} {
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 		if w.Code != want {
