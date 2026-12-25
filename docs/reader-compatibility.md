@@ -56,14 +56,15 @@ Tested Colophon `c89ce98` on December 24, 2026 with [Knossos revision 3b82029](h
 
 ### CrossPoint X3
 
-The [CrossPoint OPDS guide](https://crosspointreader.com/guides/opds-catalogs) describes adding a server through Settings → Connectivity → OPDS Servers or the File Transfer settings page. Menu names may vary by firmware. Leave credentials empty on this test shelf. The physical run used the 32-book shelf on a trusted LAN with the Slice 06 server (d202bbb). Firmware version pending.
+The [CrossPoint OPDS guide](https://crosspointreader.com/guides/opds-catalogs) describes adding a server through Settings → Connectivity → OPDS Servers or the File Transfer settings page. Menu names may vary by firmware. Leave credentials empty on this test shelf. The physical run used the 32-book shelf on a trusted LAN with the Slice 06 server (d202bbb). The X3 ran CrossPoint firmware 2.1.0.
 
 | Action | Result |
 | --- | --- |
 | Browse and paginate | Passed. The reader showed Beacon 30 and then Beacon 31 beyond the first page. Finding the pagination controls took some exploration. |
 | Download | Passed for Beacon 30. Beacon 31 was visible, but was not downloaded. |
 | Open chapter | Passed. Beacon 30 opened on the X3 and displayed “The lighthouse flashes twice.” |
-| Catalog artwork and search | Awaiting device observations. |
+| Catalog artwork | Passed. The X3 displayed covers while browsing. |
+| Search | The X3 offers catalog search. Confirm whether searching for `Beacon 31` returns the matching book. |
 | Live addition | Passed. The X3 showed Beacon 33 first in Recently Added after Colophon indexed it without restarting. |
 
 ## Baseline on the synthetic shelf
