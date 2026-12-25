@@ -33,18 +33,22 @@ const (
 )
 
 type imageCache struct {
-	dir    string
-	ready  func() bool
-	gate   chan struct{}
-	broken sync.Map // source digest -> bool, shared across live snapshots
+	dir      string
+	parent   os.FileInfo
+	activity sync.RWMutex
+	ready    func() bool
+	gate     chan struct{}
+	broken   sync.Map // source digest -> bool, shared across live snapshots
 }
 
 func newImageCache(dir string) *imageCache {
+	parent, _ := os.Lstat(dir)
 	dir = filepath.Join(dir, cacheThumbsDirName)
 	return &imageCache{
-		dir:   dir,
-		ready: sync.OnceValue(func() bool { return ensurePrivateDir(dir) == nil }),
-		gate:  make(chan struct{}, 1),
+		dir:    dir,
+		parent: parent,
+		ready:  sync.OnceValue(func() bool { return ensurePrivateDir(dir) == nil }),
+		gate:   make(chan struct{}, 1),
 	}
 }
 
@@ -112,6 +116,8 @@ func (l *Library) Image(ctx context.Context, id string, kind ImageKind) ([]byte,
 	e := &l.books[i]
 	digest := e.source.digest
 	c := l.images
+	c.activity.RLock()
+	defer c.activity.RUnlock()
 	name := c.path(digest, kind)
 	tag := fmt.Sprintf(`"%x-%s-%s"`, digest, imageRecipe, kind)
 	disk := c.ready()

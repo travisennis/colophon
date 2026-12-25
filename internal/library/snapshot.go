@@ -116,6 +116,7 @@ func prepare(dir string, opts ...Option) (*Library, *cachedGeneration, error) {
 }
 
 func (l *Library) scan(ctx context.Context, prev *cachedGeneration, mode scanMode) error {
+	l.incomplete = false
 	books, updated, generation, err := l.reconcile(ctx, prev, mode)
 	if err != nil {
 		return err
@@ -127,8 +128,10 @@ func (l *Library) scan(ctx context.Context, prev *cachedGeneration, mode scanMod
 func (l *Library) setEntries(books []entry, updated time.Time, generation int64) {
 	l.books, l.catalogUpdated, l.generation = books, updated, generation
 	l.byID = make(map[string]int, len(books))
+	l.imageDigests = make(map[[32]byte]struct{})
 	for i := range books {
 		l.byID[books[i].pub.ID] = i
+		l.imageDigests[books[i].source.digest] = struct{}{}
 	}
 }
 
@@ -193,6 +196,7 @@ func (l *Library) reconcile(ctx context.Context, prev *cachedGeneration, mode sc
 			continue
 		}
 		if err != nil {
+			l.incomplete = true
 			l.addWarning(name, err.Error())
 			if pe := prevByName[name]; pe != nil {
 				item := preservedItem(pe)

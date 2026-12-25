@@ -93,11 +93,13 @@ The [compatibility log](reader-compatibility.md) includes the generator, protoco
 
 **Verification.** [Release checks and measurements](release.md) cover the three builds, macOS archive execution, shutdown, warm restart and upgrade. MIT selected. Native Linux smoke tests are configured in CI and still need a hosted run.
 
-## [ ] 12 · Final refinement — clean up obsolete images automatically
+## [x] 12 · Final refinement — clean up obsolete images automatically
 
 **Requires 06 and 11.** Reclaim superseded cover and thumbnail files in the background after successful catalog commits. Keep every digest and recipe still needed by the current catalog, including duplicate editions and temporarily unavailable books. Protect active requests, in-progress writes and recent files with a grace period. Bound work per pass and retry failures without delaying catalog availability. Only remove recognized managed files inside this library’s private image cache. Never follow symlinks or touch originals, metadata, first-seen dates, other libraries or unrelated files.
 
 **Done when** replacement, removal and recipe upgrades eventually reclaim unused files without a cache reset. Test duplicate sources, interrupted writes, concurrent readers, offline roots, failed scans, permission errors, unexpected names and symlinks. Verify cleanup survives restart, skips incomplete scans and never opens EPUBs. Report reclaimed files and bytes without exposing book paths.
+
+**Verification.** [Automatic cleanup](../README.md#covers-and-thumbnails) runs after publication. Tests cover shared digests, replacement during a live request, restart, stale recipes, old and recent temporary files, bounded progress, failed commits, incomplete scans, offline roots, retry after permission failures, unexpected names, symlinks and separate libraries. The packaged warm-start check verifies reclamation, source hashes and zero scan opens.
 
 ## Verification for each slice
 

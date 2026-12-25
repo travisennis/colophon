@@ -2,7 +2,7 @@
 
 A metadata-first EPUB library and OPDS server for a directory of books.
 
-**Status — release packaging implemented.** The executable scans top-level EPUBs, preserves EPUB 2 and 3 publication metadata, serves OPDS navigation and acquisition feeds, and downloads verified original EPUB bytes. A private per-root SQLite cache now stores normalized metadata and source fingerprints so a restart with unchanged files opens zero EPUB contents. The server picks up changes in the background. OPDS readers can fetch JPEG covers and thumbnails. The browser catalog and all of its assets ship inside the same executable. An optional book-agent CSV adds classification shelves to both interfaces. Personal reading shelves require an explicit allowlist. Follow the [implementation slices](docs/implementation.md) for progress and the [design](docs/design.md) for decisions.
+**Status — release packaging and automatic image cleanup implemented.** The executable scans top-level EPUBs, preserves EPUB 2 and 3 publication metadata, serves OPDS navigation and acquisition feeds, and downloads verified original EPUB bytes. A private per-root SQLite cache now stores normalized metadata and source fingerprints so a restart with unchanged files opens zero EPUB contents. The server picks up changes in the background. OPDS readers can fetch JPEG covers and thumbnails. The browser catalog and all of its assets ship inside the same executable. An optional book-agent CSV adds classification shelves to both interfaces. Personal reading shelves require an explicit allowlist. Follow the [implementation slices](docs/implementation.md) for progress and the [design](docs/design.md) for decisions.
 
 ## Install
 
@@ -133,7 +133,9 @@ Colophon reads JPEG, PNG, GIF and WebP covers. A guide page may point to one loc
 
 The scan checks the header. The first image request decodes the original and caches both sizes. One decode runs at a time. Known broken covers are omitted from feeds, and the original EPUB stays downloadable. A damaged image that passes the header check can return 404 on first use. Colophon then hides its links for the rest of the process.
 
-Cached images can be served while a source is offline. Cache keys include the EPUB digest and the conversion settings, so even a metadata-only edit can regenerate that book's images. Unrelated books keep their cached images. Old files remain until `-reset-cache`, which also clears the metadata cache and first-seen dates.
+Cached images can be served while a source is offline. Cache keys include the EPUB digest and the conversion settings, so even a metadata-only edit can regenerate that book's images. Unrelated books keep their cached images. After publishing a complete scan, including an unchanged restart, the background indexer checks up to 256 entries in this library’s private `thumbs` directory. It removes obsolete JPEGs and interrupted image writes older than 24 hours. A shared digest stays live until its last copy disappears. A recipe change retires the old sizes.
+
+Cleanup skips failed or incomplete scans, unavailable roots and active image operations. It retries on later passes, so large caches may take several scan intervals. A persistently unreadable EPUB can defer cleanup. The log reports file and byte totals without paths. No extra EPUB reads or cache reset are required. Cleanup leaves the metadata database and first-seen dates alone.
 
 ## Live updates
 

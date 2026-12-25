@@ -93,6 +93,8 @@ func (v *Live) Run(ctx context.Context, dir string, interval time.Duration, out 
 	tick := time.NewTicker(interval)
 	defer tick.Stop()
 	mode := scanMode{background: true}
+	var cleanup imageSweep
+	defer cleanup.close()
 	firstScan := true
 	var lastError string
 	var warnings []Warning
@@ -140,6 +142,9 @@ func (v *Live) Run(ctx context.Context, dir string, interval time.Duration, out 
 				fmt.Fprintf(out, "scan complete: %d books, %d source opens, %d warnings\n", len(next.books), next.SourceOpens(), len(warnings))
 			}
 			mode.verify = false
+			// Run after publication on the background indexer. No newer scan
+			// can commit while we are using this generation's digest set.
+			cleanup.run(ctx, next, out)
 		}
 	wait:
 		for {

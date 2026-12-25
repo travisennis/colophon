@@ -86,6 +86,8 @@ type Library struct {
 	rootID         fileIdentityValue
 	books          []entry
 	byID           map[string]int
+	imageDigests   map[[32]byte]struct{}
+	incomplete     bool
 	warnings       []Warning
 	catalogUpdated time.Time
 	generation     int64

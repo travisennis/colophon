@@ -100,7 +100,15 @@ if __name__ == "__main__":
             try:
                 before = digests(root)
                 exercise((args.previous or binary).resolve(), root, cache, count, True)
+                # A warm, unchanged scan must also retire abandoned images.
+                thumbs = next(cache.glob("*/catalog.sqlite")).parent / "thumbs"
+                thumbs.mkdir(mode=0o700, exist_ok=True)
+                orphan = thumbs / ("0" * 64 + "-jpeg-v1-80-400-q50-cover.jpg")
+                orphan.write_bytes(b"orphan")
+                os.utime(orphan, (1, 1))
                 exercise(binary, root, cache, count, False)
+                assert not orphan.exists()
+                assert "1 files, 6 bytes reclaimed" in (root.parent / "log").read_text()
                 assert before == digests(root)
             finally:
                 root.chmod(0o755)
