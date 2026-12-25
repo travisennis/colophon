@@ -93,6 +93,7 @@ func (v *Live) Run(ctx context.Context, dir string, interval time.Duration, out 
 	tick := time.NewTicker(interval)
 	defer tick.Stop()
 	mode := scanMode{background: true}
+	firstScan := true
 	var lastError string
 	var warnings []Warning
 	for ctx.Err() == nil {
@@ -134,7 +135,8 @@ func (v *Live) Run(ctx context.Context, dir string, interval time.Duration, out 
 				}
 				warnings = next.warnings
 			}
-			if changed || mode.verify {
+			if firstScan || changed || mode.verify {
+				firstScan = false
 				fmt.Fprintf(out, "scan complete: %d books, %d source opens, %d warnings\n", len(next.books), next.SourceOpens(), len(warnings))
 			}
 			mode.verify = false

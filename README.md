@@ -2,7 +2,11 @@
 
 A metadata-first EPUB library and OPDS server for a directory of books.
 
-**Status — slice 10 complete.** The executable scans top-level EPUBs, preserves EPUB 2 and 3 publication metadata, serves OPDS navigation and acquisition feeds, and downloads verified original EPUB bytes. A private per-root SQLite cache now stores normalized metadata and source fingerprints so a restart with unchanged files opens zero EPUB contents. The server picks up changes in the background. OPDS readers can fetch JPEG covers and thumbnails. The browser catalog and all of its assets ship inside the same executable. An optional book-agent CSV adds classification shelves to both interfaces. Personal reading shelves require an explicit allowlist. Follow the [implementation slices](docs/implementation.md) for progress and the [design](docs/design.md) for decisions.
+**Status — release packaging implemented.** The executable scans top-level EPUBs, preserves EPUB 2 and 3 publication metadata, serves OPDS navigation and acquisition feeds, and downloads verified original EPUB bytes. A private per-root SQLite cache now stores normalized metadata and source fingerprints so a restart with unchanged files opens zero EPUB contents. The server picks up changes in the background. OPDS readers can fetch JPEG covers and thumbnails. The browser catalog and all of its assets ship inside the same executable. An optional book-agent CSV adds classification shelves to both interfaces. Personal reading shelves require an explicit allowlist. Follow the [implementation slices](docs/implementation.md) for progress and the [design](docs/design.md) for decisions.
+
+## Install
+
+See [installation, optional services, upgrades and rollback](packaging/INSTALL.md) and [release builds and benchmarks](docs/release.md). Run `./colophon -version` without a library to check the version and commit. Colophon uses the [MIT license](LICENSE).
 
 ## Run from source
 

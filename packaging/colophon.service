@@ -1,0 +1,17 @@
+[Unit]
+Description=Colophon EPUB library
+After=local-fs.target
+
+[Service]
+User=colophon
+CacheDirectory=colophon
+CacheDirectoryMode=0700
+ExecStart=/usr/local/bin/colophon -cache-dir /var/cache/colophon /srv/books
+Restart=on-failure
+ProtectSystem=strict
+ReadOnlyPaths=/srv/books
+NoNewPrivileges=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

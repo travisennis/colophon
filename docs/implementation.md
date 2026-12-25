@@ -91,6 +91,8 @@ The [compatibility log](reader-compatibility.md) includes the generator, protoco
 
 **Done when** a clean host runs the downloaded executable with a read-only library and writable cache, no compiler or extra assets. Test restart, graceful shutdown and upgrade. Benchmark 100, 1,000 and 10,000 generated books. Report cold and warm startup, peak memory, cache footprint and p50/p95 feed times with hardware details. Require zero unchanged archive reads for warm browsing and no dependence on external networking.
 
+**Verification.** [Release checks and measurements](release.md) cover the three builds, macOS archive execution, shutdown, warm restart and upgrade. MIT selected. Native Linux smoke tests are configured in CI and still need a hosted run.
+
 ## [ ] 12 · Final refinement — clean up obsolete images automatically
 
 **Requires 06 and 11.** Reclaim superseded cover and thumbnail files in the background after successful catalog commits. Keep every digest and recipe still needed by the current catalog, including duplicate editions and temporarily unavailable books. Protect active requests, in-progress writes and recent files with a grace period. Bound work per pass and retry failures without delaying catalog availability. Only remove recognized managed files inside this library’s private image cache. Never follow symlinks or touch originals, metadata, first-seen dates, other libraries or unrelated files.

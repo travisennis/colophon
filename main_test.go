@@ -351,3 +351,10 @@ func TestConfigCheckAndFlagPrecedence(t *testing.T) {
 		t.Fatal("accepted unknown setting")
 	}
 }
+
+func TestVersionWithoutLibrary(t *testing.T) {
+	var out bytes.Buffer
+	if err := run(t.Context(), []string{"-version"}, &out); err != nil || out.String() != "colophon "+version+" ("+commit+")\n" {
+		t.Fatalf("%q: %v", out.String(), err)
+	}
+}

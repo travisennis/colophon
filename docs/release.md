@@ -1,0 +1,27 @@
+# Release checks
+
+Run `scripts/release.sh` from a checkout for a local preview. For release builds, check out a clean vX.Y.Z tag and run `scripts/release.sh vX.Y.Z`. The script checks the tag against HEAD. Use Go 1.27, Bash, tar and shasum. Each dist/VERSION directory contains three archives and SHA256SUMS. Each archive contains one CGO-disabled executable, build metadata, the MIT license, notices from Go and linked modules, example configuration, optional services and [installation and recovery instructions](../packaging/INSTALL.md).
+
+CI builds the archives once, then downloads, verifies and tests them on each target. Check all three jobs and review THIRD-PARTY.txt against build.txt before distributing. CI stores workflow artifacts only. Publishing a release is a separate decision.
+
+To reproduce, verify the manifest from the output directory with `shasum -a 256 -c SHA256SUMS`, extract the matching archive, then run from the checkout:
+
+```sh
+python3 scripts/qualify.py /path/to/extracted/colophon --sizes 100 1000 10000
+python3 scripts/qualify.py /path/to/extracted/colophon --previous /path/to/old/colophon
+```
+
+## Local measurements
+
+Apple M5, macOS 27.2.1 ARM64, Go 1.27.5, local temporary storage. One process per row. Cold means empty Colophon cache with no OS cache flush. Warm reuses the previous row's cache. Startup measures launch through the first completed scan with 2 ms polling. Warm feeds can be available earlier. Peak RSS comes from wait4 after SIGTERM. Cache includes logical file sizes after shutdown. Feed times measure 100 sequential loopback GETs of /opds/books (30 entries) over one connection after visiting / and /opds.
+
+| Books | Cache state | Startup ms | Peak MiB | Cache MiB | p50 ms | p95 ms |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 100 | Cold | 28.5 | 25.5 | 0.43 | 0.18 | 0.39 |
+| 100 | Warm | 9.3 | 24.3 | 0.43 | 0.17 | 0.38 |
+| 1,000 | Cold | 90.3 | 33.5 | 2.24 | 0.19 | 0.41 |
+| 1,000 | Warm | 20.4 | 34.5 | 2.24 | 0.19 | 0.38 |
+| 10,000 | Cold | 888.9 | 103.4 | 20.62 | 0.52 | 1.65 |
+| 10,000 | Warm | 128.0 | 115.0 | 20.62 | 0.51 | 2.01 |
+
+These are small generated EPUBs without images or overlays. The child runs with an empty PATH, a read-only shelf and a separate writable cache. Each warm scan reported zero archive opens. HTTP regression tests also check source counters during browsing. All source hashes matched after shutdown. A separate upgrade run reused a cache from Slice 10 (60f6b00). Linux archives were cross-built and inspected locally. Native Linux execution remains a CI check.

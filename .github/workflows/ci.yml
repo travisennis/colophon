@@ -1,0 +1,50 @@
+name: Check and package
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - run: go test ./...
+      - run: go test -race ./...
+      - run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            scripts/release.sh "$GITHUB_REF_NAME"
+          else
+            scripts/release.sh
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: dist/*/*
+          if-no-files-found: error
+  smoke:
+    needs: check
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: linux-amd64
+          - os: ubuntu-24.04-arm
+            target: linux-arm64
+          - os: macos-15
+            target: darwin-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: dist
+      - run: |
+          cd dist/*
+          shasum -a 256 -c SHA256SUMS
+          tar -xzf *-${{ matrix.target }}.tar.gz
+          python3 ../../scripts/qualify.py *-${{ matrix.target }}/colophon

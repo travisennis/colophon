@@ -19,6 +19,11 @@ import (
 	"github.com/travisennis/colophon/internal/library"
 )
 
+var (
+	version = "dev"
+	commit  = "unknown"
+)
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -31,6 +36,7 @@ func main() {
 func run(ctx context.Context, args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("colophon", flag.ContinueOnError)
 	flags.SetOutput(out)
+	showVersion := flags.Bool("version", false, "print version and commit and exit")
 	configFile := flags.String("config", "", "optional JSON configuration file")
 	addr := flags.String("listen", "127.0.0.1:8766", "HTTP listen address")
 	cacheDir := flags.String("cache-dir", "", "base directory for private per-root caches (default: OS user cache)")
@@ -42,6 +48,10 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	flags.Usage = func() { fmt.Fprintln(out, "Usage: colophon [flags] DIRECTORY"); flags.PrintDefaults() }
 	if err := flags.Parse(args); err != nil {
 		return err
+	}
+	if *showVersion {
+		fmt.Fprintf(out, "colophon %s (%s)\n", version, commit)
+		return nil
 	}
 	if flags.NArg() != 1 {
 		return errors.New("expected one library directory (see -help)")
