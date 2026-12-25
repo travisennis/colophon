@@ -18,7 +18,7 @@ To reproduce, set GOCACHE to a fresh directory, then build each target with the 
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags='-s -w' -o colophon .
 ```
 
-Native tests exercise macOS ARM64. Linux checks cover cross-compilation and binary inspection. Confirm runtime behavior on Linux before distributing release binaries.
+The original Slice 03 measurements used native macOS ARM64 tests and Linux cross-compilation. [Slice 11 verification](release.md#native-package-verification) subsequently exercised cold indexing and warm cache reuse on all three targets.
 
 ## Startup check
 

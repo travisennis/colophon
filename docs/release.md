@@ -24,4 +24,12 @@ Apple M5, macOS 27.2.1 ARM64, Go 1.27.5, local temporary storage. Packaged build
 | 10,000 | Cold | 909.3 | 102.4 | 20.64 | 0.53 | 1.76 |
 | 10,000 | Warm | 137.6 | 110.4 | 20.64 | 0.53 | 1.91 |
 
-These are small generated EPUBs without images or overlays. The child runs with an empty PATH, a read-only shelf and a separate writable cache. Each warm scan reported zero archive opens and reclaimed a planted obsolete image. HTTP regression tests also check source counters during browsing. All source hashes matched after shutdown. A separate upgrade run reused a cache from Slice 10 (60f6b00). An isolated test tag produced all three archives with matching checksums, MIT license and version metadata. Linux archives were cross-built and inspected locally. Native Linux execution remains a CI check.
+These are small generated EPUBs without images or overlays. The child runs with an empty PATH, a read-only shelf and a separate writable cache. Each warm scan reported zero archive opens and reclaimed a planted obsolete image. HTTP regression tests also check source counters during browsing. All source hashes matched after shutdown. A separate upgrade run reused a cache from Slice 10 (60f6b00). An isolated test tag produced all three archives with matching checksums, MIT license and version metadata.
+
+## Native package verification
+
+[Run 51794089531](https://github.com/travisennis/colophon/actions/runs/51794089531) passed at `faf9b2b`. Each runner downloaded the archives, checked SHA-256 sums and ran the matching executable on a read-only 100-book library. All three passed browser and feed requests, SIGTERM shutdown, warm restart with zero scan opens, obsolete image cleanup and source hash comparison.
+
+- [Linux AMD64](https://github.com/travisennis/colophon/actions/runs/51794089531/job/160124195345)
+- [Linux ARM64](https://github.com/travisennis/colophon/actions/runs/51794089531/job/160124195310)
+- [macOS ARM64](https://github.com/travisennis/colophon/actions/runs/51794089531/job/160124195335)

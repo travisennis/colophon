@@ -85,13 +85,13 @@ The [compatibility log](reader-compatibility.md) includes the generator, protoco
 
 **Verification.** [Reading setup and visibility](../README.md#private-reading-shelves) cover each opt-in. Compared per-book confirmed and possible completion and set-aside counts and shortlist membership locally with both the saved catalog and book-agent recomputed on its metadata. Both comparisons agreed. The existing refresh step remains in place. Automated checks cover duplicate and undated events, ISBN conflicts, reviewed aliases, privacy across routes and validators, cache isolation, edited and removed configuration, and rating-only use. Chrome checks used synthetic books at 320 and 1280 pixels.
 
-## [ ] 11 · Package and release
+## [x] 11 · Package and release
 
 **Requires 07–10 for full v1.** Start continuous checks in 01 and extend them as dependencies land. Build tagged artifacts for Linux amd64/arm64 and macOS arm64. Include version and commit metadata, SHA-256 checksums, dependency notices, upgrade and rollback instructions, cache recovery, and examples for systemd and launchd. Resolve project licensing before public distribution. Keep platform managers optional.
 
 **Done when** a clean host runs the downloaded executable with a read-only library and writable cache, no compiler or extra assets. Test restart, graceful shutdown and upgrade. Benchmark 100, 1,000 and 10,000 generated books. Report cold and warm startup, peak memory, cache footprint and p50/p95 feed times with hardware details. Require zero unchanged archive reads for warm browsing and no dependence on external networking.
 
-**Verification.** [Release checks and measurements](release.md) cover the three builds, macOS archive execution, shutdown, warm restart and upgrade. MIT selected. Native Linux smoke tests are configured in CI and still need a hosted run.
+**Verification.** [Release checks and measurements](release.md) cover the three builds, macOS archive execution, shutdown, warm restart and upgrade. MIT selected. [GitHub Actions](https://github.com/travisennis/colophon/actions/runs/51794089531) verified the packaged executables on Linux AMD64, Linux ARM64 and macOS ARM64 at `faf9b2b`.
 
 ## [x] 12 · Final refinement — clean up obsolete images automatically
 
