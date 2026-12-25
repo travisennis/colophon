@@ -29,6 +29,7 @@ type cacheStore struct {
 }
 
 type cachedGeneration struct {
+	legacyBatch    time.Time // one-time recovery of pre-file-date caches
 	number         int64
 	catalogUpdated time.Time
 	committed      time.Time
@@ -574,6 +575,15 @@ func (s *cacheStore) loadCurrent() (*cachedGeneration, error) {
 		editions: make([]cachedEdition, len(pubs)),
 		byName:   make(map[string]*cachedEdition, len(pubs)),
 	}
+	// Older builds gave every edition in the initial import one Added time.
+	// Keep the schema compatible so upgrading never discards edition history.
+	var seeded bool
+	if err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM cache_meta WHERE meta_key = 'file_date_seeded')").Scan(&seeded); err != nil {
+		return nil, err
+	}
+	if !seeded {
+		gen.legacyBatch = initialBatch(generation, gen.catalogUpdated, pubs)
+	}
 	for i := range pubs {
 		src, ok := sourceByID[pubs[i].ID]
 		if !ok {
@@ -1099,6 +1109,10 @@ func (s *cacheStore) commitContext(ctx context.Context, data generationData) (in
 	}
 	if _, err := tx.Exec(`INSERT INTO catalog_state (singleton, generation) VALUES (1, ?)
 		ON CONFLICT(singleton) DO UPDATE SET generation = excluded.generation`, generation); err != nil {
+		return 0, err
+	}
+	// Commit the marker alongside the first seeded or recovered generation.
+	if _, err := tx.Exec("INSERT OR IGNORE INTO cache_meta (meta_key, meta_value) VALUES ('file_date_seeded', '1')"); err != nil {
 		return 0, err
 	}
 	if _, err := tx.Exec(`DELETE FROM generations WHERE generation <> ?`, generation); err != nil {

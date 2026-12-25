@@ -148,6 +148,7 @@ func (l *Library) addWarning(name, message string) {
 }
 
 type scanItem struct {
+	birth         time.Time
 	name          string
 	source        sourceRef
 	digest        [32]byte
@@ -200,6 +201,7 @@ func (l *Library) reconcile(ctx context.Context, prev *cachedGeneration, mode sc
 			l.addWarning(name, err.Error())
 			if pe := prevByName[name]; pe != nil {
 				item := preservedItem(pe)
+				item.birth = res.birth
 				l.addPreservedWarnings(name, item)
 				prevConsumed[pe] = true
 				items = append(items, item)
@@ -209,6 +211,7 @@ func (l *Library) reconcile(ctx context.Context, prev *cachedGeneration, mode sc
 		pe := prevByName[name]
 		if res.reuse {
 			item := &scanItem{
+				birth:        res.birth,
 				name:         name,
 				source:       pe.source,
 				digest:       pe.source.digest,
@@ -227,6 +230,7 @@ func (l *Library) reconcile(ctx context.Context, prev *cachedGeneration, mode sc
 
 		cand, warnings := res.book, res.warnings
 		item := &scanItem{
+			birth:         res.birth,
 			name:          name,
 			source:        cand.source,
 			digest:        cand.source.digest,
@@ -365,10 +369,6 @@ func (l *Library) reconcile(ctx context.Context, prev *cachedGeneration, mode sc
 				warnings:      item.warnings,
 			}
 			item.pub = libraryPublication(cand, item.id)
-			if item.identityPrev != nil {
-				item.pub.Added = item.identityPrev.pub.Added
-				item.pub.Updated = item.identityPrev.pub.Updated
-			}
 		}
 		if old := item.identityPrev; old != nil {
 			// A stale flag appears in live OPDS entries. The one-shot index
@@ -377,12 +377,21 @@ func (l *Library) reconcile(ctx context.Context, prev *cachedGeneration, mode sc
 				(item.reused || (item.digest == old.source.digest && item.name == old.pub.Filename && publicationMetadataEqual(item.pub, old.pub)))
 		}
 	}
-	// Entries have distinct IDs and each old edition has at most one match.
+	// Reconcile identities before assigning dates. An edited or renamed
+	// book keeps its history even if the replacement file has a new birth time.
 	catalogChanged := prev == nil || len(items) != len(prev.editions)
 	for _, item := range items {
 		if !item.catalogSame {
 			catalogChanged = true
-			break
+		}
+		if old := item.identityPrev; old != nil {
+			item.pub.Added = old.pub.Added
+			if !prev.legacyBatch.IsZero() && old.pub.Added.Equal(prev.legacyBatch) {
+				item.pub.Added = estimateAdded(item.birth, old.source.modTime, old.pub.Added)
+				if !item.pub.Added.Equal(old.pub.Added) {
+					catalogChanged = true
+				}
+			}
 		}
 	}
 	rawNow := l.config.now().UTC()
@@ -396,32 +405,19 @@ func (l *Library) reconcile(ctx context.Context, prev *cachedGeneration, mode sc
 		catalogUpdated = prev.catalogUpdated
 	}
 	for _, item := range items {
-		if item.reused || item.preserved {
-			if item.pub.Added.IsZero() {
-				item.pub.Added = catalogUpdated
-			}
-			if item.pub.Updated.IsZero() || !item.catalogSame {
-				item.pub.Updated = catalogUpdated
-			}
-			continue
-		}
-		if item.catalogSame && item.identityPrev != nil {
-			item.pub.Added = item.identityPrev.pub.Added
-			item.pub.Updated = item.identityPrev.pub.Updated
-			continue
-		}
-		if item.identityPrev != nil {
-			item.pub.Added = item.identityPrev.pub.Added
-			if item.pub.Added.IsZero() {
-				item.pub.Added = catalogUpdated
-			}
-		} else {
+		if prev == nil {
+			item.pub.Added = estimateAdded(item.birth, item.source.modTime, catalogUpdated)
+		} else if item.pub.Added.IsZero() {
 			item.pub.Added = catalogUpdated
 		}
-		item.pub.Updated = catalogUpdated
+		if item.catalogSame {
+			item.pub.Updated = item.identityPrev.pub.Updated
+		} else {
+			item.pub.Updated = catalogUpdated
+		}
 	}
 
-	needsCommit := prev == nil || catalogChanged || !sameRootIdentity(prev.rootIdentity, rootID)
+	needsCommit := prev == nil || catalogChanged || !prev.legacyBatch.IsZero() || !sameRootIdentity(prev.rootIdentity, rootID)
 	if !needsCommit {
 		for _, item := range items {
 			pe := item.identityPrev
@@ -586,16 +582,16 @@ func fingerprintMatches(cached, current sourceRef) bool {
 	return true
 }
 
-func statCandidate(root *os.Root, name string) (sourceRef, error) {
+func statCandidate(root *os.Root, name string) (sourceRef, time.Time, error) {
 	info, err := root.Lstat(name)
 	if err != nil {
-		return sourceRef{}, err
+		return sourceRef{}, time.Time{}, err
 	}
 	if !info.Mode().IsRegular() {
-		return sourceRef{}, errSkipped
+		return sourceRef{}, time.Time{}, errSkipped
 	}
 	if isPlaceholder(info) {
-		return sourceRef{}, errPlaceholder
+		return sourceRef{}, fileBirthTime(info), errPlaceholder
 	}
 	changeTime, changeKnown := fileChangeTime(info)
 	return sourceRef{
@@ -605,7 +601,7 @@ func statCandidate(root *os.Root, name string) (sourceRef, error) {
 		modTime:     info.ModTime(),
 		changeTime:  changeTime,
 		changeKnown: changeKnown,
-	}, nil
+	}, fileBirthTime(info), nil
 }
 
 func candidateNamesContext(ctx context.Context, root *os.Root) ([]string, error) {

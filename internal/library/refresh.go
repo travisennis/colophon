@@ -179,6 +179,7 @@ func (l *Library) rootAvailable() bool {
 }
 
 type scanResult struct {
+	birth    time.Time
 	book     candidate
 	warnings []string
 	reuse    bool
@@ -194,7 +195,8 @@ func (l *Library) discover(ctx context.Context, names []string, previous map[str
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		cur, err := statCandidate(l.root, name)
+		cur, birth, err := statCandidate(l.root, name)
+		results[i].birth = birth
 		if err != nil {
 			results[i].err = err
 			continue

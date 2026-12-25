@@ -43,7 +43,7 @@ See the [reader compatibility checklist](docs/reader-compatibility.md) for the s
 
 ## Browser library
 
-The [library](http://127.0.0.1:8766/) shows one page at a time. Select Authors, Series or Subjects, then a group to narrow the shelf. Search within the group or select Books to start over. Sort by title, author, publication date or first-seen date, and use the arrow to reverse the order. Author sorting uses the first author's EPUB filing name when present. The address captures the current group, search, order and page for bookmarks and browser history.
+The [library](http://127.0.0.1:8766/) shows one page at a time. Select Authors, Series or Subjects, then a group to narrow the shelf. Search within the group or select Books to start over. Sort by title, author, publication date or date added, and use the arrow to reverse the order. Author sorting uses the first author's EPUB filing name when present. The address captures the current group, search, order and page for bookmarks and browser history.
 
 Open a book for its full cover, author and translator credits, embedded description and publication details. Download from either the shelf or detail page. Navigation, search, sorting, pagination and downloads work without JavaScript. With JavaScript, the search field previews five matches and the browser remembers the grid or list preference locally. No external scripts, fonts or image services are required.
 
@@ -51,7 +51,7 @@ The JSON list at [`/api/books`](http://127.0.0.1:8766/api/books) accepts the bro
 
 ## Browse and search
 
-Point an OPDS reader at `/opds`. Choose All Books, Recently Added, Authors, Series or Subjects. Recent additions use the first time Colophon indexed each edition. Within a series, numeric positions sort first, including fractions, followed by unnumbered books.
+Point an OPDS reader at `/opds`. Choose All Books, Recently Added, Authors, Series or Subjects. Recently Added uses [file dates for the first import](#identity-change-time-and-added-date-limits) and discovery time for later additions. Within a series, numeric positions sort first, including fractions, followed by unnumbered books.
 
 Readers can discover search through `/opds/search.xml`. To try a search directly, run
 
@@ -173,7 +173,7 @@ The default cache base is `$XDG_CACHE_HOME/colophon` on Linux and `~/Library/Cac
 
 At startup the executable enumerates top-level regular `.epub` files and compares each file's relative name, file identity, size and nanosecond modification and change times with the cached source fingerprint. Matching files reuse cached rows without opening EPUB contents; tests assert zero source opens on unchanged restarts. Changed or new files are hashed, parsed with the EPUB extractor, rechecked for stability, then one transaction writes a complete new generation: normalized edition, title, person, identifier, date, series, subject, cover, warning and search-term tables plus source fingerprints. The transaction switches the current generation pointer and prunes the retired generation; a failed scan or commit leaves the last committed generation and its catalog change time intact.
 
-Schema and extractor versions are stored independently in the cache. Colophon rebuilds its managed cache files from the EPUBs on a version mismatch, detected database corruption or inconsistent cached records. Other errors such as lock contention or permission failures stop startup without clearing the cache. See the [SQLite qualification](docs/sqlite.md) for build measurements and licensing. Cache loss preserves bibliographic extraction results and deterministic single-book IDs, but resets observed-addition and change timestamps and may reset continuity across edits. A second process opening the same root is refused by the writer lock (`ErrCacheLocked`).
+Schema and extractor versions are stored independently in the cache. Colophon rebuilds its managed cache files from the EPUBs on a version mismatch, detected database corruption or inconsistent cached records. Other errors such as lock contention or permission failures stop startup without clearing the cache. See the [SQLite qualification](docs/sqlite.md) for build measurements and licensing. Cache loss preserves bibliographic extraction results and deterministic single-book IDs, but re-estimates added dates and resets change timestamps and may reset continuity across edits. A second process opening the same root is refused by the writer lock (`ErrCacheLocked`).
 
 A previously populated root that suddenly enumerates as empty is treated as suspicious when the directory identity changed (for example a disconnected or replaced mount); startup refuses to remove the cached catalog. With the same root identity, a repeated empty enumeration confirms deletion and commits a valid empty generation, so deleting the last book advances the feeds. A changed file that can no longer be read keeps its last-good metadata with a stale flag and a warning; downloads for it return 503 until the source matches the persisted fingerprint again. A broken new sibling only produces a warning.
 
@@ -188,7 +188,13 @@ Each file instance receives an opaque public edition ID (`urn:colophon:edition:â
 - Identical bytes at the same path keep the ID. If the bytes change, a same-path replacement preserves the ID only when both versions declare the same nonempty package primary identifier. A changed or missing primary identifier, an ambiguous multi-file rename, or an unrelated replacement gets a fresh ID.
 - A mutable filename or work key is never the Atom ID. Cache loss may reset ID continuity across edits and duplicate-copy history.
 
-Three times stay separate. `Added` is the first time this cache observed the edition and survives warm restarts, renames and preserved-ID metadata edits. `Updated` is the edition's actual catalog change time, used for Atom entry `updated`. `CatalogUpdated` is the committed catalog change time, persisted independently of file modification times and used for the root feed, its All Books entry and the acquisition feed. Adding or removing an older book, deleting the newest book, or deleting the last book advances the serialized UTC update time (with subsecond precision so successive changes within one second remain distinct). Unchanged restarts and failed scans keep the previous time; an initially empty library gets its real creation time. Cache loss or a cache rebuild resets `Added`, `Updated` and `CatalogUpdated` to the rebuild time. EPUB files do not carry an added date, so observed addition is a cache-local fact, not a bibliographic claim. Background scans advance these times when published entries change.
+**Recently Added** sorts by the stored `Added` date, newest first. On the first scan, Colophon estimates when each book arrived using the same file dates as book-agent. On macOS it prefers creation time. When that is missing or later than the scan, it tries modification time. Linux uses modification time. If neither is usable, Colophon uses the scan time. Copying or syncing a library can change these dates.
+
+After the first scan, a new edition gets the time Colophon discovers it, even if its file is years old. Restarts, unambiguous renames and edits that preserve the edition ID keep its date. A cache rebuild estimates dates from files again.
+
+**Upgrading from v0.0.1** requires no cache reset. Keep the same library path and cache. On the first successful scan Colophon recovers dates for the initial import without opening unchanged EPUBs. The old cache retained only the latest catalog. When every generation still has an addition, the earliest timestamp identifies the original import. Otherwise Colophon estimates it from the oldest shared timestamp preceding the latest catalog change. This may miss a lone survivor or misidentify an older batch if all originals were removed. Later timestamps stay intact.
+
+`Updated` tracks changes to the edition for Atom entries. `CatalogUpdated` tracks committed catalog changes, including additions, removals and corrected ordering. Both use the scan clock independently of file dates. Unchanged restarts and failed scans keep the prior times.
 
 ## Metadata and downloads
 

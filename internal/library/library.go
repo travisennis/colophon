@@ -39,7 +39,8 @@ type Publication struct {
 	MediaType      string
 	TitleFallback  bool
 
-	// Added is the observed first-seen time for this edition in this cache.
+	// Added estimates arrival from file dates for the initial library, then
+	// records when this cache first observes each new edition.
 	// Updated is the edition's actual catalog change time. Both are persisted
 	// with the generation and reset when the cache is rebuilt.
 	Added   time.Time
