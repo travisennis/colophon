@@ -18,7 +18,7 @@ import (
 func catalogQuery(r *http.Request) (library.Query, error) {
 	q := library.Query{Shelf: library.Shelf(r.PathValue("shelf")), GroupID: r.PathValue("id"), Page: 1, Limit: library.DefaultLimit}
 	switch q.Shelf {
-	case library.Authors, library.Series, library.Subjects:
+	case library.Authors, library.Series, library.Subjects, library.Kinds, library.Genres, library.Forms, library.Lengths, library.Years:
 	case library.Books, library.Search, library.Recent:
 		if q.GroupID != "" {
 			return q, library.ErrNotFound
@@ -100,7 +100,7 @@ func (h *handler) handleCatalog(w http.ResponseWriter, r *http.Request) {
 			render = func() ([]byte, error) { return []byte(opds.SearchDescription), nil }
 		} else {
 			media = opds.NavigationMediaType
-			render = func() ([]byte, error) { return opds.Navigation(h.lib.Count(), updated) }
+			render = func() ([]byte, error) { return opds.Navigation(h.lib.Count(), updated, h.lib.Classified()) }
 		}
 	default:
 		q, err := catalogQuery(r)
@@ -128,7 +128,7 @@ func (h *handler) handleCatalog(w http.ResponseWriter, r *http.Request) {
 	}
 	// Resolve the page first so If-None-Match: * cannot mask missing groups
 	// or out-of-range pages. Skip Atom serialization on a validator hit.
-	key := fmt.Sprintf("opds-v4\n%d\n%s\n%s\n%s", h.lib.Generation(), updated.Format(time.RFC3339Nano), media, href)
+	key := fmt.Sprintf("opds-v5\n%d\n%x\n%s\n%s\n%s", h.lib.Generation(), h.lib.ClassificationDigest(), updated.Format(time.RFC3339Nano), media, href)
 	tag := fmt.Sprintf(`"%x"`, sha256.Sum256([]byte(key+"\n"+images.String())))
 	w.Header().Set("Cache-Control", "private, no-cache")
 	w.Header().Set("ETag", "W/"+tag)

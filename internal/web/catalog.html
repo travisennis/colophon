@@ -52,7 +52,28 @@
 {{with .Languages}}<dt>Language</dt><dd>{{join . ", "}}</dd>{{end}}
 {{with .Identifiers}}<dt>Identifiers</dt><dd>{{range .}}<div>{{.}}</div>{{end}}</dd>{{end}}
 {{with .Subjects}}<dt>Subjects</dt><dd>{{range .}}<a class="subject" href="{{.URL}}">{{.Name}}</a>{{end}}</dd>{{end}}
+{{with .EmbeddedSeries}}<dt>EPUB series</dt><dd>{{join . ", "}}</dd>{{end}}
 </dl>
+{{if .Classification}}
+<section class="classification">
+<h2>Book-agent classification</h2>
+<dl>
+{{with .Kind}}<dt>Kind</dt><dd><a class="subject" href="{{.URL}}">{{.Name}}</a></dd>{{end}}
+{{with .Genres}}<dt>Genres</dt><dd>{{range .}}<a class="subject" href="{{.URL}}">{{.Name}}</a>{{end}}</dd>{{end}}
+{{with .Form}}<dt>Form</dt><dd><a class="subject" href="{{.URL}}">{{.Name}}</a></dd>{{end}}
+{{with .Length}}<dt>Length class</dt><dd><a class="subject" href="{{.URL}}">{{.Name}}</a></dd>{{end}}
+{{with .Year}}<dt>First published</dt><dd><a class="subject" href="{{.URL}}">{{.Name}}</a></dd>{{end}}
+{{with .Classification}}
+{{with .WordCount}}<dt>Words</dt><dd>{{.}}</dd>{{end}}
+{{with .PagesPrint}}<dt>Print pages</dt><dd>{{.}}</dd>{{end}}
+{{with .PagesEst}}<dt>Estimated pages</dt><dd>{{.}}</dd>{{end}}
+{{with .WorkKey}}<dt>Open Library work</dt><dd>{{.}}</dd>{{end}}
+{{with .Source}}<dt>Source</dt><dd>{{.}}</dd>{{end}}
+{{end}}
+</dl>
+{{with .Conflicts}}<div class="conflicts"><b>Metadata differences</b>{{range .}}<p>{{.}}</p>{{end}}</div>{{end}}
+</section>
+{{end}}
 </div></article>
 {{end}}
 {{else}}
@@ -70,6 +91,9 @@
 <button aria-label="List view" aria-pressed="false" data-view="list"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h2m4 0h12M3 12h2m4 0h12M3 19h2m4 0h12"/></svg></button>
 </div>{{end}}
 </div></div>
+{{with .Facets}}
+<nav class="facets" aria-label="Classification">{{range .}}<a class="subject" href="{{.URL}}">{{.Name}}</a>{{end}}</nav>
+{{end}}
 {{if .Query.Text}}<p class="filter">Matching “{{.Query.Text}}” <a href="{{.Clear}}">Clear search ×</a></p>{{end}}
 {{if .Groups}}
 <ul class="directory">{{range .Groups}}<li><a href="{{.URL}}">{{.Name}}<span>{{.Count}} →</span></a></li>{{end}}</ul>

@@ -5,7 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/travisennis/colophon/internal/epub"
@@ -14,6 +16,11 @@ import (
 type Shelf string
 
 const (
+	Kinds        Shelf = "kinds"
+	Genres       Shelf = "genres"
+	Forms        Shelf = "forms"
+	Lengths      Shelf = "lengths"
+	Years        Shelf = "years"
 	Books        Shelf = "books"
 	Recent       Shelf = "recent"
 	Authors      Shelf = "authors"
@@ -37,8 +44,27 @@ type Query struct {
 	Reverse     bool
 }
 
+// ClassificationShelves defines the optional navigation shared by both clients.
+func ClassificationShelves() []Shelf { return []Shelf{Kinds, Genres, Forms, Lengths, Years} }
+func (s Shelf) Classification() bool { return slices.Contains(ClassificationShelves(), s) }
+func (s Shelf) Label() string {
+	switch s {
+	case Kinds:
+		return "Kinds"
+	case Genres:
+		return "Genres"
+	case Forms:
+		return "Forms"
+	case Lengths:
+		return "Length classes"
+	case Years:
+		return "First publication years"
+	}
+	return ""
+}
+
 func (q Query) Directory() bool {
-	return q.GroupID == "" && (q.Shelf == Authors || q.Shelf == Series || q.Shelf == Subjects)
+	return q.GroupID == "" && (q.Shelf == Authors || q.Shelf == Series || q.Shelf == Subjects || q.Shelf.Classification())
 }
 
 func (q Query) Validate() error {
@@ -50,13 +76,13 @@ func (q Query) Validate() error {
 		if q.GroupID != "" {
 			return ErrQuery
 		}
-	case Authors, Subjects, Series:
+	case Authors, Subjects, Series, Kinds, Genres, Forms, Lengths, Years:
 	default:
 		return ErrQuery
 	}
 	switch q.Sort {
 	case "":
-	case "title", "recent", "author", "published":
+	case "title", "recent", "author", "published", "length":
 		if q.Directory() {
 			return ErrQuery
 		}
@@ -77,11 +103,12 @@ type Group struct {
 }
 
 type Page struct {
-	Query     Query
-	GroupName string
-	Total     int
-	Groups    []Group
-	Books     []Publication
+	Classified bool
+	Query      Query
+	GroupName  string
+	Total      int
+	Groups     []Group
+	Books      []Publication
 }
 
 func (p Page) Pages() int {
@@ -103,6 +130,33 @@ func GroupID(s Shelf, name string) string {
 }
 
 func memberships(p *Publication, s Shelf, visit func(string, epub.Series)) {
+	if s.Classification() {
+		c := p.Classification
+		if s == Years {
+			if c != nil && c.FirstPublishYear > 0 {
+				visit(strconv.Itoa(c.FirstPublishYear), epub.Series{})
+			} else if d := p.PublicationDate; d != nil && d.Year > 0 {
+				visit(strconv.Itoa(d.Year), epub.Series{})
+			}
+			return
+		}
+		if c == nil {
+			return
+		}
+		switch s {
+		case Kinds:
+			visit(c.Kind, epub.Series{})
+		case Forms:
+			visit(c.Form, epub.Series{})
+		case Lengths:
+			visit(c.LengthClass, epub.Series{})
+		case Genres:
+			for _, genre := range c.Genres {
+				visit(genre, epub.Series{})
+			}
+		}
+		return
+	}
 	switch s {
 	case Authors:
 		for _, name := range p.Authors() {
@@ -113,7 +167,7 @@ func memberships(p *Publication, s Shelf, visit func(string, epub.Series)) {
 			visit(name, epub.Series{})
 		}
 	case Series:
-		for _, m := range p.Series {
+		for _, m := range p.ShelfSeries() {
 			if m.Type == "" || strings.EqualFold(m.Type, "series") {
 				visit(m.Name, m)
 			}
@@ -133,7 +187,10 @@ func (l *Library) Browse(q Query) (Page, error) {
 	if err := q.Validate(); err != nil {
 		return Page{}, err
 	}
-	page := Page{Query: q}
+	if !l.Classified() && (q.Shelf.Classification() || q.Sort == "length") {
+		return Page{}, ErrNotFound
+	}
+	page := Page{Query: q, Classified: l.Classified()}
 	needle := NormalizeText(q.Text)
 	compact := compactIdentifier(needle)
 	groups := map[string]int{}
@@ -190,8 +247,14 @@ func (l *Library) Browse(q Query) (Page, error) {
 			switch q.Sort {
 			case "author":
 				row.key = pub.authorSort()
+			case "length":
+				if c := pub.Classification; c != nil && c.WordCount > 0 {
+					row.key = fmt.Sprintf("%010d", c.WordCount)
+				}
 			case "published":
-				if d := pub.PublicationDate; d != nil && d.Year > 0 {
+				if c := pub.Classification; c != nil && c.FirstPublishYear > 0 {
+					row.key = fmt.Sprintf("%04d", c.FirstPublishYear)
+				} else if d := pub.PublicationDate; d != nil && d.Year > 0 {
 					row.key = d.Format()
 				}
 			}
@@ -244,7 +307,7 @@ func (l *Library) Browse(q Query) (Page, error) {
 			}
 			return epub.CompareSeriesPosition(a.position, b.position)
 		})
-	case "author", "published":
+	case "author", "published", "length":
 		slices.SortStableFunc(rows, func(a, b matchRow) int {
 			if a.key == "" || b.key == "" {
 				return cmp.Compare(b.key, a.key)

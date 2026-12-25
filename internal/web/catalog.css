@@ -131,3 +131,8 @@ dt {color:var(--soft)}
   .save svg{width:16px}
   .pages{font-size:13px}
 }
+.facets {flex-wrap:wrap; gap:4px; margin:-4px 0 24px}
+.facets .subject {padding-block:8px}
+.classification dl {border:0; margin-top:0; padding-top:6px; grid-template-columns:minmax(0, 9em) minmax(0,1fr)}
+.conflicts {background:#f5ecdf; border-left:3px solid var(--red); padding:14px 18px; margin-top:22px}
+.conflicts p {margin-top:6px}

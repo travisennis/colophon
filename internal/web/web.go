@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/travisennis/colophon/internal/bookagent"
 	"github.com/travisennis/colophon/internal/library"
 )
 
@@ -37,28 +38,34 @@ type Link struct {
 }
 
 type Book struct {
-	ID                string   `json:"id"`
-	Title             string   `json:"title"`
-	TitleFallback     bool     `json:"titleFallback,omitempty"`
-	Authors           []string `json:"authors"`
-	Translators       []string `json:"translators,omitempty"`
-	URL               string   `json:"url"`
-	Thumbnail         string   `json:"thumbnail,omitempty"`
-	Cover             string   `json:"cover,omitempty"`
-	Download          string   `json:"download,omitempty"`
-	Size              int64    `json:"size"`
-	Published         string   `json:"published,omitempty"`
-	Description       string   `json:"description,omitempty"`
-	DescriptionSource string   `json:"descriptionSource,omitempty"`
-	Publishers        []string `json:"publishers,omitempty"`
-	Languages         []string `json:"languages,omitempty"`
-	Identifiers       []string `json:"identifiers,omitempty"`
-	Subjects          []Link   `json:"subjects,omitempty"`
-	Series            []Link   `json:"series,omitempty"`
-	AuthorLinks       []Link   `json:"-"`
+	Classification           *bookagent.Classification `json:"classification,omitempty"`
+	Conflicts                []string                  `json:"conflicts,omitempty"`
+	EmbeddedSeries           []string                  `json:"embeddedSeries,omitempty"`
+	Genres                   []Link                    `json:"-"`
+	Kind, Form, Length, Year *Link                     `json:"-"`
+	ID                       string                    `json:"id"`
+	Title                    string                    `json:"title"`
+	TitleFallback            bool                      `json:"titleFallback,omitempty"`
+	Authors                  []string                  `json:"authors"`
+	Translators              []string                  `json:"translators,omitempty"`
+	URL                      string                    `json:"url"`
+	Thumbnail                string                    `json:"thumbnail,omitempty"`
+	Cover                    string                    `json:"cover,omitempty"`
+	Download                 string                    `json:"download,omitempty"`
+	Size                     int64                     `json:"size"`
+	Published                string                    `json:"published,omitempty"`
+	Description              string                    `json:"description,omitempty"`
+	DescriptionSource        string                    `json:"descriptionSource,omitempty"`
+	Publishers               []string                  `json:"publishers,omitempty"`
+	Languages                []string                  `json:"languages,omitempty"`
+	Identifiers              []string                  `json:"identifiers,omitempty"`
+	Subjects                 []Link                    `json:"subjects,omitempty"`
+	Series                   []Link                    `json:"series,omitempty"`
+	AuthorLinks              []Link                    `json:"-"`
 }
 
 type Catalog struct {
+	Facets               []Link        `json:"facets,omitempty"`
 	Page                 int           `json:"page"`
 	Pages                int           `json:"pages"`
 	Limit                int           `json:"limit"`
@@ -108,7 +115,7 @@ func group(s library.Shelf, name string) Link {
 
 func card(p library.Publication) Book {
 	base := "/books/" + url.PathEscape(p.ID)
-	b := Book{ID: p.ID, Title: p.Title, TitleFallback: p.TitleFallback, Authors: append([]string{}, p.Authors()...), URL: base, Size: p.Size}
+	b := Book{Classification: p.Classification, ID: p.ID, Title: p.Title, TitleFallback: p.TitleFallback, Authors: append([]string{}, p.Authors()...), URL: base, Size: p.Size}
 	for _, person := range p.People {
 		if person.RoleLabel() == "translator" {
 			b.Translators = append(b.Translators, person.Name)
@@ -143,7 +150,35 @@ func Detail(p library.Publication, q library.Query) Catalog {
 	for _, subject := range p.Subjects {
 		b.Subjects = append(b.Subjects, group(library.Subjects, subject))
 	}
-	for _, m := range p.Series {
+	if c := p.Classification; c != nil {
+		b.Conflicts = p.Conflicts()
+		for _, genre := range c.Genres {
+			b.Genres = append(b.Genres, group(library.Genres, genre))
+		}
+		link := func(s library.Shelf, name string) *Link {
+			if name == "" {
+				return nil
+			}
+			g := group(s, name)
+			return &g
+		}
+		b.Kind = link(library.Kinds, c.Kind)
+		b.Form = link(library.Forms, c.Form)
+		b.Length = link(library.Lengths, c.LengthClass)
+		if c.FirstPublishYear > 0 {
+			b.Year = link(library.Years, strconv.Itoa(c.FirstPublishYear))
+		}
+		if c.Series != "" || c.SeriesIndex != "" {
+			for _, m := range p.Series {
+				name := m.Name
+				if m.PositionRaw != "" {
+					name += " · " + m.PositionRaw
+				}
+				b.EmbeddedSeries = append(b.EmbeddedSeries, name)
+			}
+		}
+	}
+	for _, m := range p.ShelfSeries() {
 		if m.Type != "" && !strings.EqualFold(m.Type, "series") {
 			continue
 		}
@@ -159,10 +194,19 @@ func Detail(p library.Publication, q library.Query) Catalog {
 func List(p library.Page) Catalog {
 	q := p.Query
 	title := map[library.Shelf]string{library.Books: "All books", library.Authors: "Authors", library.Subjects: "Subjects", library.Series: "Series", library.Recent: "Recently added", library.Search: "Search results"}[q.Shelf]
+	if q.Shelf.Classification() {
+		title = q.Shelf.Label()
+	}
 	if p.GroupName != "" {
 		title = p.GroupName
 	}
 	c := Catalog{Title: title, Query: q, Page: q.Page, Limit: q.Limit, Pages: p.Pages(), Total: p.Total, Books: []Book{}}
+	if p.Classified {
+		for _, s := range library.ClassificationShelves() {
+			target := library.Query{Shelf: s, Text: q.Text, Limit: q.Limit, Page: 1}
+			c.Facets = append(c.Facets, Link{Name: s.Label(), URL: href(target)})
+		}
+	}
 	current := href(q)
 	for _, pub := range p.Books {
 		b := card(pub)
@@ -222,7 +266,7 @@ func (c Catalog) Render(api bool) ([]byte, error) {
 
 var sorts = []struct{ key, name string }{
 	{"title", "Title"}, {"author", "Author"}, {"published", "Publication date"},
-	{"recent", "Recently added"}, {"position", "Series position"},
+	{"recent", "Recently added"}, {"length", "Word count"}, {"position", "Series position"},
 }
 
 func (c Catalog) Sorts() []Link {
@@ -230,6 +274,9 @@ func (c Catalog) Sorts() []Link {
 	q.Page = 1
 	var options []Link
 	for _, item := range sorts {
+		if item.key == "length" && len(c.Facets) == 0 {
+			continue
+		}
 		if item.key == "position" && q.Shelf != library.Series {
 			continue
 		}

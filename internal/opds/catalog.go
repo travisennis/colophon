@@ -87,7 +87,7 @@ func (f *feedXML) subsection(q library.Query, title, content string) {
 		Links:   []linkXML{{Rel: SubsectionRelation, Href: Href(q), Type: MediaType(q)}}})
 }
 
-func Navigation(total int, updated time.Time) ([]byte, error) {
+func Navigation(total int, updated time.Time, classified bool) ([]byte, error) {
 	f := newFeed("urn:colophon:feed:root", feedAuthorName, navigationPath, NavigationMediaType, updated)
 	for _, s := range []library.Shelf{library.Books, library.Recent, library.Authors, library.Series, library.Subjects} {
 		content := "Browse by " + titles[s]
@@ -96,12 +96,20 @@ func Navigation(total int, updated time.Time) ([]byte, error) {
 		}
 		f.subsection(library.Query{Shelf: s, Page: 1, Limit: library.DefaultLimit}, titles[s], content)
 	}
+	if classified {
+		for _, s := range library.ClassificationShelves() {
+			f.subsection(library.Query{Shelf: s, Page: 1, Limit: library.DefaultLimit}, s.Label(), "Browse by book-agent classification")
+		}
+	}
 	return marshalFeed(f)
 }
 
 func Feed(p library.Page, updated time.Time) ([]byte, error) {
 	q := p.Query
 	title := titles[q.Shelf]
+	if q.Shelf.Classification() {
+		title = q.Shelf.Label()
+	}
 	parent := navigationPath
 	if q.GroupID != "" {
 		title += " — " + p.GroupName

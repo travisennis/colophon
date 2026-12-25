@@ -120,6 +120,11 @@ func bookEntry(book library.Publication) entryXML {
 	for _, subject := range book.Subjects {
 		entry.Categories = append(entry.Categories, categoryXML{Term: subject})
 	}
+	if c := book.Classification; c != nil {
+		for _, g := range c.Genres {
+			entry.Categories = append(entry.Categories, categoryXML{Term: g})
+		}
+	}
 	if book.Cover != nil && !book.Stale {
 		base := "/books/" + url.PathEscape(book.ID)
 		entry.Links = append(entry.Links,
@@ -207,6 +212,42 @@ func bookDescription(book library.Publication) string {
 			text += " #" + membership.PositionRaw
 		}
 		parts = append(parts, text)
+	}
+	if c := book.Classification; c != nil {
+		var labels []string
+		for _, v := range []string{c.Kind, strings.Join(c.Genres, ", "), c.Form} {
+			if v != "" {
+				labels = append(labels, v)
+			}
+		}
+		if c.LengthClass != "" {
+			labels = append(labels, "length: "+c.LengthClass)
+		}
+		if c.WordCount > 0 {
+			labels = append(labels, fmt.Sprintf("%d words", c.WordCount))
+		}
+		if c.PagesPrint > 0 {
+			labels = append(labels, fmt.Sprintf("%d print pages", c.PagesPrint))
+		}
+		if c.PagesEst > 0 {
+			labels = append(labels, fmt.Sprintf("%d estimated pages", c.PagesEst))
+		}
+		if c.FirstPublishYear > 0 {
+			labels = append(labels, fmt.Sprintf("first published %d", c.FirstPublishYear))
+		}
+		if c.Series != "" || c.SeriesIndex != "" {
+			if series := book.ShelfSeries(); len(series) > 0 {
+				name := series[0].Name
+				if series[0].PositionRaw != "" {
+					name += " #" + series[0].PositionRaw
+				}
+				labels = append(labels, name)
+			}
+		}
+		if len(labels) > 0 {
+			parts = append(parts, "book-agent: "+strings.Join(labels, ", "))
+		}
+		parts = append(parts, book.Conflicts()...)
 	}
 	return strings.Join(parts, "; ")
 }

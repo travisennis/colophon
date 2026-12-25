@@ -46,7 +46,7 @@ type atomEntry struct {
 
 func TestNavigationFeed(t *testing.T) {
 	books := []library.Publication{{ID: "urn:colophon:edition:abc", Title: "One"}}
-	data, err := opds.Navigation(len(books), time.Date(2024, 5, 6, 7, 8, 9, 0, time.UTC))
+	data, err := opds.Navigation(len(books), time.Date(2024, 5, 6, 7, 8, 9, 0, time.UTC), false)
 	if err != nil {
 		t.Fatal(err)
 	}
