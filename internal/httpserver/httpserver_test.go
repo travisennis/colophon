@@ -547,7 +547,9 @@ func TestFeedOrderingByTitleThenID(t *testing.T) {
 	if len(feed.Entries) != 3 {
 		t.Fatalf("entries = %d", len(feed.Entries))
 	}
-	if feed.Entries[0].Title != "alpha" || feed.Entries[1].Title != "Beta" || feed.Entries[2].Title != "beta" {
+	// The ZIP bytes determine which spelling has the smaller edition ID.
+	a, b := feed.Entries[1].Title, feed.Entries[2].Title
+	if feed.Entries[0].Title != "alpha" || !((a == "Beta" && b == "beta") || (a == "beta" && b == "Beta")) {
 		t.Fatalf("titles = %q, %q, %q", feed.Entries[0].Title, feed.Entries[1].Title, feed.Entries[2].Title)
 	}
 	if feed.Entries[1].ID >= feed.Entries[2].ID {

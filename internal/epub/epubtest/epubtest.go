@@ -6,8 +6,10 @@ import (
 	"bytes"
 	"encoding/xml"
 	"fmt"
+	"hash/crc32"
 	"image"
 	"image/jpeg"
+	"io"
 	"path"
 	"strings"
 	"time"
@@ -47,6 +49,7 @@ type Book struct {
 	Covers       []CoverSpec
 
 	PackageModified string
+	ReaderFixture   bool // Include an EPUB 3 navigation document and visible reading check.
 	ExtraFiles      []File
 	ExtraRootfiles  []Rootfile
 }
@@ -444,6 +447,9 @@ func Build(book Book) ([]byte, error) {
 	opf.WriteString("  </metadata>\n")
 	opf.WriteString("  <manifest>\n")
 	opf.WriteString("    <item id=\"chapter\" href=\"chapter.xhtml\" media-type=\"application/xhtml+xml\"/>\n")
+	if book.ReaderFixture {
+		opf.WriteString(`    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>` + "\n")
+	}
 	for _, cover := range coverResources {
 		fmt.Fprintf(&opf, "    <item id=\"%s\" href=\"%s\" media-type=\"%s\"", escape(cover.id), escape(cover.href), escape(cover.mediaType))
 		if cover.method == "cover-image" {
@@ -493,12 +499,22 @@ func Build(book Book) ([]byte, error) {
 	if chapterTitle == "" && len(titles) > 0 {
 		chapterTitle = titles[0].Text
 	}
+	body := "<p>Hello from the fixture.</p>"
+	if book.ReaderFixture {
+		body = "<h1>" + escape(chapterTitle) + "</h1><p>The lighthouse flashes twice.</p><p>A small boat turns toward the harbor. On the pier, someone raises a lantern in reply.</p>"
+	}
 	chapter := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml">
 <head><title>%s</title></head>
-<body><p>Hello from the fixture.</p></body>
+<body>%s</body>
 </html>
-`, escape(chapterTitle))
+`, escape(chapterTitle), body)
+	if book.ReaderFixture {
+		nav := `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="en"><head><title>Contents</title></head><body><nav epub:type="toc"><ol><li><a href="chapter.xhtml">The signal</a></li></ol></nav></body></html>`
+		if err := writeEntry(zw, path.Join(packageDir, "nav.xhtml"), nav, zip.Deflate); err != nil {
+			return nil, err
+		}
+	}
 	if err := writeEntry(zw, chapterPath, chapter, zip.Deflate); err != nil {
 		return nil, err
 	}
@@ -557,6 +573,18 @@ func inferMediaType(name string) string {
 
 func writeEntry(zw *zip.Writer, name, body string, method uint16) error {
 	header := &zip.FileHeader{Name: name, Method: method}
+	// EPUB requires mimetype first, stored without ZIP extra fields.
+	if name == "mimetype" {
+		header.CRC32 = crc32.ChecksumIEEE([]byte(body))
+		header.UncompressedSize64 = uint64(len(body))
+		header.CompressedSize64 = uint64(len(body))
+		w, err := zw.CreateRaw(header)
+		if err != nil {
+			return err
+		}
+		_, err = io.WriteString(w, body)
+		return err
+	}
 	header.Modified = fixedTime
 	w, err := zw.CreateHeader(header)
 	if err != nil {
