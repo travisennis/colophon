@@ -17,13 +17,14 @@ import (
 	"github.com/travisennis/colophon/internal/epub"
 )
 
-// WithConfigFile enables an optional classification source. Only the source
-// path is live. Server settings are resolved by the CLI at startup.
+// WithConfigFile enables optional book-agent data sources. Source paths
+// and reading visibility are live. Server settings are resolved by the CLI at startup.
 func WithConfigFile(path string) Option {
 	return func(c *openConfig) { c.configFile = path }
 }
 
 type classifications struct {
+	reading          readingSource
 	configFile, path string
 	table            *bookagent.Table
 	accepted         os.FileInfo
@@ -38,14 +39,23 @@ func (s *classifications) poll(initial bool, out io.Writer) bool {
 		return false
 	}
 	old := s.table
-	err := s.refresh(initial)
+	cfg, err := config.Load(s.configFile)
+	if errors.Is(err, os.ErrNotExist) {
+		err = nil
+	}
+	readingChanged := s.reading.poll(cfg.Reading, initial, out)
+	if err == nil {
+		err = s.refresh(cfg, initial)
+	} else {
+		err = errors.New("invalid configuration")
+	}
 	message := ""
 	if err != nil {
 		s.candidate = [32]byte{}
 		message = err.Error()
 	}
 	if err == nil && s.candidate != ([32]byte{}) {
-		return old != s.table
+		return readingChanged || old != s.table
 	}
 	if message != s.lastError {
 		if message != "" {
@@ -55,17 +65,10 @@ func (s *classifications) poll(initial bool, out io.Writer) bool {
 		}
 		s.lastError = message
 	}
-	return old != s.table
+	return readingChanged || old != s.table
 }
 
-func (s *classifications) refresh(initial bool) error {
-	cfg, err := config.Load(s.configFile)
-	if err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
-			return errors.New("invalid configuration")
-		}
-		cfg = config.Config{}
-	}
+func (s *classifications) refresh(cfg config.Config, initial bool) error {
 	if s.path != cfg.LibraryCSV {
 		s.path = cfg.LibraryCSV
 		s.table = nil
@@ -81,13 +84,9 @@ func (s *classifications) refresh(initial bool) error {
 	}
 	// Skip unchanged contents when the filesystem supplies high-resolution
 	// change times. An edit can preserve the file length and modification time.
-	if prior := s.accepted; prior != nil && os.SameFile(info, prior) && info.Size() == prior.Size() && info.ModTime().Equal(prior.ModTime()) {
-		before, _ := fileChangeTime(prior)
-		after, known := fileChangeTime(info)
-		if known && after.Nanosecond() != 0 && before.Equal(after) {
-			s.candidate = [32]byte{}
-			return nil
-		}
+	if unchangedOverlay(s.accepted, info) {
+		s.candidate = [32]byte{}
+		return nil
 	}
 	data, err := bookagent.Read(s.path)
 	if err != nil {
@@ -121,19 +120,7 @@ func (s *classifications) apply(base, previous *Library, out io.Writer) *Library
 	}
 	view := *base
 	view.books = slices.Clone(base.books)
-	changed := previous == nil || previous.overlayDigest != s.digest() || previous.generation != base.generation
 	view.overlayDigest = s.digest()
-	when := base.catalogUpdated
-	if previous != nil && previous.catalogUpdated.After(when) {
-		when = previous.catalogUpdated
-	}
-	if s.accepted != nil && s.accepted.ModTime().After(when) {
-		when = s.accepted.ModTime().UTC()
-	}
-	if previous != nil && changed && !when.After(previous.catalogUpdated) {
-		when = previous.catalogUpdated.Add(time.Nanosecond)
-	}
-	view.catalogUpdated = when
 	matched, conflicts := 0, 0
 	for i := range view.books {
 		p := &view.books[i].pub
@@ -147,10 +134,28 @@ func (s *classifications) apply(base, previous *Library, out io.Writer) *Library
 				}
 			}
 		}
+	}
+	s.reading.apply(&view)
+	changed := previous == nil || previous.overlayDigest != view.overlayDigest || previous.generation != base.generation
+
+	when := base.catalogUpdated
+	if previous != nil && previous.catalogUpdated.After(when) {
+		when = previous.catalogUpdated
+	}
+	if s.accepted != nil && s.accepted.ModTime().After(when) {
+		when = s.accepted.ModTime().UTC()
+	}
+	if previous != nil && changed && !when.After(previous.catalogUpdated) {
+		when = previous.catalogUpdated.Add(time.Nanosecond)
+	}
+	view.catalogUpdated = when
+
+	for i := range view.books {
+		p := &view.books[i].pub
 		if previous != nil {
 			if j, ok := previous.byID[p.ID]; ok {
 				prior := &previous.books[j].pub
-				if !reflect.DeepEqual(p.Classification, prior.Classification) {
+				if !reflect.DeepEqual(p.Classification, prior.Classification) || !reflect.DeepEqual(p.Reading, prior.Reading) {
 					p.Updated = when
 				} else if prior.Updated.After(p.Updated) {
 					p.Updated = prior.Updated
@@ -158,7 +163,7 @@ func (s *classifications) apply(base, previous *Library, out io.Writer) *Library
 				continue
 			}
 		}
-		if p.Classification != nil {
+		if p.Classification != nil || p.Reading != nil {
 			p.Updated = when
 		}
 	}
@@ -176,8 +181,8 @@ func (s *classifications) digest() [32]byte {
 	return [32]byte{}
 }
 
-// ClassificationDigest participates in feed validators even if an editor
-// restores the CSV modification timestamp.
+// ClassificationDigest includes classification data and only the visible
+// projection of reading records, independent of source file timestamps.
 func (l *Library) ClassificationDigest() [32]byte { return l.overlayDigest }
 
 func (l *Library) Classified() bool { return l.classified }
@@ -243,4 +248,13 @@ func (p *Publication) Conflicts() []string {
 		result = append(result, fmt.Sprintf("Series · EPUB %s, book-agent %s", original, m.Name))
 	}
 	return result
+}
+
+func unchangedOverlay(prior, info os.FileInfo) bool {
+	if prior == nil || info == nil || !os.SameFile(info, prior) || info.Size() != prior.Size() || !info.ModTime().Equal(prior.ModTime()) {
+		return false
+	}
+	before, _ := fileChangeTime(prior)
+	after, known := fileChangeTime(info)
+	return known && after.Nanosecond() != 0 && before.Equal(after)
 }

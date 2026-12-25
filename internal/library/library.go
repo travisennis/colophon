@@ -28,6 +28,7 @@ const (
 // display values; the structured fields preserve the ordered source metadata
 // and normalized search inputs.
 type Publication struct {
+	Reading        *Reading `json:"-"`
 	Classification *bookagent.Classification
 	ID             string
 	Title          string
@@ -93,6 +94,8 @@ type Library struct {
 	lock           *cacheLock
 	config         openConfig
 	sourceOpens    *atomic.Int64
+	readingShelves []Shelf
+	hasReading     bool
 	classified     bool
 	overlayDigest  [32]byte
 }
@@ -204,6 +207,12 @@ func (l *Library) Warnings() []Warning {
 }
 
 func clonePublication(p Publication) Publication {
+	if p.Reading != nil {
+		r := *p.Reading
+		r.Dates = append([]string(nil), r.Dates...)
+		r.Series = append([]string(nil), r.Series...)
+		p.Reading = &r
+	}
 	if p.Classification != nil {
 		c := *p.Classification
 		c.Genres = append([]string(nil), c.Genres...)

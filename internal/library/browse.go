@@ -49,6 +49,18 @@ func ClassificationShelves() []Shelf { return []Shelf{Kinds, Genres, Forms, Leng
 func (s Shelf) Classification() bool { return slices.Contains(ClassificationShelves(), s) }
 func (s Shelf) Label() string {
 	switch s {
+	case Shortlist:
+		return "Shortlist"
+	case Read:
+		return "Read"
+	case Unread:
+		return "Unread"
+	case Uncertain:
+		return "Uncertain"
+	case SetAside:
+		return "Set aside"
+	case History:
+		return "Reading history"
 	case Kinds:
 		return "Kinds"
 	case Genres:
@@ -72,7 +84,7 @@ func (q Query) Validate() error {
 		return ErrQuery
 	}
 	switch q.Shelf {
-	case Books, Recent, Search:
+	case Books, Recent, Search, Shortlist, Read, Unread, Uncertain, SetAside, History:
 		if q.GroupID != "" {
 			return ErrQuery
 		}
@@ -82,7 +94,7 @@ func (q Query) Validate() error {
 	}
 	switch q.Sort {
 	case "":
-	case "title", "recent", "author", "published", "length":
+	case "title", "recent", "author", "published", "length", "last-read":
 		if q.Directory() {
 			return ErrQuery
 		}
@@ -103,12 +115,13 @@ type Group struct {
 }
 
 type Page struct {
-	Classified bool
-	Query      Query
-	GroupName  string
-	Total      int
-	Groups     []Group
-	Books      []Publication
+	ReadingShelves []Shelf
+	Classified     bool
+	Query          Query
+	GroupName      string
+	Total          int
+	Groups         []Group
+	Books          []Publication
 }
 
 func (p Page) Pages() int {
@@ -190,13 +203,19 @@ func (l *Library) Browse(q Query) (Page, error) {
 	if !l.Classified() && (q.Shelf.Classification() || q.Sort == "length") {
 		return Page{}, ErrNotFound
 	}
-	page := Page{Query: q, Classified: l.Classified()}
+	if !l.AllowsReading(q) {
+		return Page{}, ErrNotFound
+	}
+	page := Page{Query: q, Classified: l.Classified(), ReadingShelves: l.ReadingShelves()}
 	needle := NormalizeText(q.Text)
 	compact := compactIdentifier(needle)
 	groups := map[string]int{}
 	var rows []matchRow
 	for i := range l.books {
 		pub := &l.books[i].pub
+		if q.Shelf.Personal() && !pub.Reading.Has(q.Shelf) {
+			continue
+		}
 		matches := needle == "" || strings.Contains(pub.Search.Text, needle)
 		if !matches && compact != "" && compact != needle {
 			for _, id := range pub.Search.Identifiers {
@@ -244,7 +263,11 @@ func (l *Library) Browse(q Query) (Page, error) {
 			page.Groups[index].Count++
 		})
 		if !q.Directory() && matches && (q.GroupID == "" || member) {
-			switch q.Sort {
+			switch q.Order() {
+			case "last-read":
+				if pub.Reading.Has(History) {
+					row.key = pub.Reading.Dates[0]
+				}
 			case "author":
 				row.key = pub.authorSort()
 			case "length":
@@ -307,12 +330,12 @@ func (l *Library) Browse(q Query) (Page, error) {
 			}
 			return epub.CompareSeriesPosition(a.position, b.position)
 		})
-	case "author", "published", "length":
+	case "author", "published", "length", "last-read":
 		slices.SortStableFunc(rows, func(a, b matchRow) int {
 			if a.key == "" || b.key == "" {
 				return cmp.Compare(b.key, a.key)
 			}
-			if q.Reverse {
+			if q.Reverse != (q.Order() == "last-read") {
 				return cmp.Compare(b.key, a.key)
 			}
 			return cmp.Compare(a.key, b.key)
@@ -328,6 +351,9 @@ func (l *Library) Browse(q Query) (Page, error) {
 func (q Query) Order() string {
 	if q.Sort != "" {
 		return q.Sort
+	}
+	if q.Shelf == History {
+		return "last-read"
 	}
 	if q.Shelf == Recent {
 		return "recent"
@@ -366,4 +392,8 @@ func (p *Publication) authorSort() string {
 		return NormalizeText(p.Creators[0])
 	}
 	return ""
+}
+
+func (l *Library) AllowsReading(q Query) bool {
+	return (!q.Shelf.Personal() || slices.Contains(l.readingShelves, q.Shelf)) && (q.Sort != "last-read" || slices.Contains(l.readingShelves, History))
 }

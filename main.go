@@ -82,6 +82,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return nil
 	}
 	if *check {
+		if err := library.CheckReading(cfg.Reading); err != nil {
+			return err
+		}
 		report, err := library.CheckWithCSV(dir, cfg.LibraryCSV)
 		if err != nil {
 			return err
