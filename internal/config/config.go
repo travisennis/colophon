@@ -56,9 +56,7 @@ type Config struct {
 }
 
 // Load reads and validates the configuration file at path. An empty path
-// returns the zero Config. Relative CacheDir and LibraryCSV values resolve
-// against the directory containing the configuration file, so both are always
-// absolute when set.
+// returns the zero Config. All paths resolve relative to the configuration file.
 func Load(path string) (Config, error) {
 	if path == "" {
 		return Config{}, nil
