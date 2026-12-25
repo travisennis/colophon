@@ -13,15 +13,15 @@ python3 scripts/qualify.py /path/to/extracted/colophon --previous /path/to/old/c
 
 ## Local measurements
 
-Apple M5, macOS 27.2.1 ARM64, Go 1.27.5, local temporary storage. One process per row. Cold means empty Colophon cache with no OS cache flush. Warm reuses the previous row's cache. Startup measures launch through the first completed scan with 2 ms polling. Warm feeds can be available earlier. Peak RSS comes from wait4 after SIGTERM. Cache includes logical file sizes after shutdown. Feed times measure 100 sequential loopback GETs of /opds/books (30 entries) over one connection after visiting / and /opds.
+Apple M5, macOS 27.2.1 ARM64, Go 1.27.5, local temporary storage. Packaged build e1f9f25 with automatic cleanup. One process per row. Cold means empty Colophon cache with no OS cache flush. Warm reuses the previous row's cache. Startup measures launch through the first completed scan with 2 ms polling. Warm feeds can be available earlier. Peak RSS comes from wait4 after SIGTERM. Cache includes logical file sizes after shutdown. Feed times measure 100 sequential loopback GETs of /opds/books (30 entries) over one connection after visiting / and /opds.
 
 | Books | Cache state | Startup ms | Peak MiB | Cache MiB | p50 ms | p95 ms |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: |
-| 100 | Cold | 28.5 | 25.5 | 0.43 | 0.18 | 0.39 |
-| 100 | Warm | 9.3 | 24.3 | 0.43 | 0.17 | 0.38 |
-| 1,000 | Cold | 90.3 | 33.5 | 2.24 | 0.19 | 0.41 |
-| 1,000 | Warm | 20.4 | 34.5 | 2.24 | 0.19 | 0.38 |
-| 10,000 | Cold | 888.9 | 103.4 | 20.62 | 0.52 | 1.65 |
-| 10,000 | Warm | 128.0 | 115.0 | 20.62 | 0.51 | 2.01 |
+| 100 | Cold | 18.8 | 25.9 | 0.43 | 0.17 | 0.33 |
+| 100 | Warm | 10.1 | 24.7 | 0.43 | 0.18 | 0.37 |
+| 1,000 | Cold | 89.4 | 34.3 | 2.25 | 0.19 | 0.34 |
+| 1,000 | Warm | 21.1 | 34.5 | 2.25 | 0.19 | 0.40 |
+| 10,000 | Cold | 909.3 | 102.4 | 20.64 | 0.53 | 1.76 |
+| 10,000 | Warm | 137.6 | 110.4 | 20.64 | 0.53 | 1.91 |
 
-These are small generated EPUBs without images or overlays. The child runs with an empty PATH, a read-only shelf and a separate writable cache. Each warm scan reported zero archive opens. HTTP regression tests also check source counters during browsing. All source hashes matched after shutdown. A separate upgrade run reused a cache from Slice 10 (60f6b00). Linux archives were cross-built and inspected locally. Native Linux execution remains a CI check.
+These are small generated EPUBs without images or overlays. The child runs with an empty PATH, a read-only shelf and a separate writable cache. Each warm scan reported zero archive opens and reclaimed a planted obsolete image. HTTP regression tests also check source counters during browsing. All source hashes matched after shutdown. A separate upgrade run reused a cache from Slice 10 (60f6b00). An isolated test tag produced all three archives with matching checksums, MIT license and version metadata. Linux archives were cross-built and inspected locally. Native Linux execution remains a CI check.
