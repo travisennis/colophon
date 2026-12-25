@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/travisennis/colophon/internal/epub"
@@ -39,7 +40,9 @@ func Open(dir string, opts ...Option) (*Library, error) {
 		l.Close()
 		return nil, err
 	}
-	return l, nil
+	overlays := classifications{configFile: l.config.configFile}
+	overlays.poll(true, io.Discard)
+	return overlays.apply(l, nil, io.Discard), nil
 }
 
 func prepare(dir string, opts ...Option) (*Library, *cachedGeneration, error) {
@@ -101,7 +104,8 @@ func prepare(dir string, opts ...Option) (*Library, *cachedGeneration, error) {
 	}
 
 	l := &Library{
-		root: root, rootPath: paths.root, rootID: rootID,
+		sourceOpens: new(atomic.Int64),
+		root:        root, rootPath: paths.root, rootID: rootID,
 
 		cache:  store,
 		images: newImageCache(paths.dir),

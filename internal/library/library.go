@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/travisennis/colophon/internal/bookagent"
 	"github.com/travisennis/colophon/internal/epub"
 )
 
@@ -27,14 +28,15 @@ const (
 // display values; the structured fields preserve the ordered source metadata
 // and normalized search inputs.
 type Publication struct {
-	ID            string
-	Title         string
-	Creators      []string
-	Modified      time.Time
-	Filename      string
-	Size          int64
-	MediaType     string
-	TitleFallback bool
+	Classification *bookagent.Classification
+	ID             string
+	Title          string
+	Creators       []string
+	Modified       time.Time
+	Filename       string
+	Size           int64
+	MediaType      string
+	TitleFallback  bool
 
 	// Added is the observed first-seen time for this edition in this cache.
 	// Updated is the edition's actual catalog change time. Both are persisted
@@ -90,7 +92,9 @@ type Library struct {
 	cache          *cacheStore
 	lock           *cacheLock
 	config         openConfig
-	sourceOpens    atomic.Int64
+	sourceOpens    *atomic.Int64
+	classified     bool
+	overlayDigest  [32]byte
 }
 
 type entry struct {
@@ -200,6 +204,11 @@ func (l *Library) Warnings() []Warning {
 }
 
 func clonePublication(p Publication) Publication {
+	if p.Classification != nil {
+		c := *p.Classification
+		c.Genres = append([]string(nil), c.Genres...)
+		p.Classification = &c
+	}
 	p.Creators = append([]string(nil), p.Creators...)
 	p.Titles = cloneTitles(p.Titles)
 	p.Contributors = append([]string(nil), p.Contributors...)

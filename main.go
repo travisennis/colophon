@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/travisennis/colophon/internal/config"
 	"github.com/travisennis/colophon/internal/httpserver"
 	"github.com/travisennis/colophon/internal/library"
 )
@@ -30,6 +31,7 @@ func main() {
 func run(ctx context.Context, args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("colophon", flag.ContinueOnError)
 	flags.SetOutput(out)
+	configFile := flags.String("config", "", "optional JSON configuration file")
 	addr := flags.String("listen", "127.0.0.1:8766", "HTTP listen address")
 	cacheDir := flags.String("cache-dir", "", "base directory for private per-root caches (default: OS user cache)")
 	interval := flags.Duration("rescan-interval", time.Minute, "time between library scans")
@@ -45,6 +47,21 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return errors.New("expected one library directory (see -help)")
 	}
 	dir := flags.Arg(0)
+	cfg, err := config.Load(*configFile)
+	if err != nil {
+		return err
+	}
+	explicit := map[string]bool{}
+	flags.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
+	if !explicit["listen"] && cfg.Listen != "" {
+		*addr = cfg.Listen
+	}
+	if !explicit["cache-dir"] && cfg.CacheDir != "" {
+		*cacheDir = cfg.CacheDir
+	}
+	if !explicit["rescan-interval"] && cfg.RescanInterval != 0 {
+		*interval = cfg.RescanInterval
+	}
 	if *interval <= 0 {
 		return errors.New("-rescan-interval must be positive")
 	}
@@ -65,7 +82,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return nil
 	}
 	if *check {
-		report, err := library.Check(dir)
+		report, err := library.CheckWithCSV(dir, cfg.LibraryCSV)
 		if err != nil {
 			return err
 		}
@@ -101,7 +118,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	indexCtx, stop := context.WithCancel(context.Background())
 	defer stop()
 	indexed := make(chan error, 1)
-	go func() { indexed <- live.Run(indexCtx, dir, *interval, out, library.WithCacheDir(*cacheDir)) }()
+	go func() {
+		indexed <- live.Run(indexCtx, dir, *interval, out, library.WithCacheDir(*cacheDir), library.WithConfigFile(*configFile))
+	}()
 	recheck := make(chan os.Signal, 1)
 	signal.Notify(recheck, syscall.SIGHUP)
 	defer signal.Stop(recheck)
@@ -150,6 +169,9 @@ func writeCheckText(out io.Writer, report library.CheckReport) {
 				fmt.Fprintf(out, "%s: warning: %s\n", file.Name, warning)
 			}
 		}
+	}
+	if c := report.Classifications; c != nil {
+		fmt.Fprintf(out, "Classifications: %d matched, %d unmatched rows, %d books with conflicts\n", c.Matched, c.Unmatched, c.Conflicts)
 	}
 	totals := report.Totals
 	if totals.Unavailable > 0 {

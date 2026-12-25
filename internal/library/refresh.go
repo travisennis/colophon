@@ -56,8 +56,29 @@ func (v *Live) Run(ctx context.Context, dir string, interval time.Duration, out 
 	defer v.current.Store(nil)
 	snapshot := func() *Library {
 		return &Library{
-			root: owner.root, rootPath: owner.rootPath, rootID: owner.rootID,
+			sourceOpens: new(atomic.Int64),
+			root:        owner.root, rootPath: owner.rootPath, rootID: owner.rootID,
 			config: owner.config, cache: owner.cache, images: owner.images,
+		}
+	}
+	// Only base snapshots participate in source reconciliation. The publisher
+	// can replace the view while a long verification is still in flight.
+	var base *Library
+	overlays := classifications{configFile: owner.config.configFile}
+	publish := func(next *Library) {
+		base = next
+		v.current.Store(overlays.apply(base, v.Current(), out))
+	}
+	var updates <-chan time.Time
+	if overlays.configFile != "" {
+		overlays.poll(true, out)
+		poll := time.NewTicker(min(interval, time.Second))
+		defer poll.Stop()
+		updates = poll.C
+	}
+	refresh := func() {
+		if overlays.poll(false, out) && base != nil {
+			publish(base)
 		}
 	}
 	if prev != nil {
@@ -67,7 +88,7 @@ func (v *Live) Run(ctx context.Context, dir string, interval time.Duration, out 
 			entries[i] = entry{pub: e.pub, source: e.source}
 		}
 		warm.setEntries(entries, prev.catalogUpdated, prev.number)
-		v.current.Store(warm)
+		publish(warm)
 	}
 	tick := time.NewTicker(interval)
 	defer tick.Stop()
@@ -81,7 +102,7 @@ func (v *Live) Run(ctx context.Context, dir string, interval time.Duration, out 
 		default:
 		}
 		next := snapshot()
-		err := next.scan(ctx, prev, mode)
+		err := scanWithUpdates(ctx, next, prev, mode, updates, refresh)
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -99,7 +120,7 @@ func (v *Live) Run(ctx context.Context, dir string, interval time.Duration, out 
 		} else {
 			changed := prev == nil || next.generation != prev.number
 			prev = next.cached()
-			v.current.Store(next)
+			publish(next)
 			if lastError != "" {
 				fmt.Fprintln(out, "scan recovered")
 				lastError = ""
@@ -118,12 +139,19 @@ func (v *Live) Run(ctx context.Context, dir string, interval time.Duration, out 
 			}
 			mode.verify = false
 		}
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-v.verify:
-			mode.verify = true
-		case <-tick.C:
+	wait:
+		for {
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-v.verify:
+				mode.verify = true
+				break wait
+			case <-tick.C:
+				break wait
+			case <-updates:
+				refresh()
+			}
 		}
 	}
 	return nil
@@ -199,4 +227,20 @@ func (r cancelReader) Read(b []byte) (int, error) {
 		return 0, err
 	}
 	return r.src.Read(b)
+}
+
+func scanWithUpdates(ctx context.Context, next *Library, prev *cachedGeneration, mode scanMode, updates <-chan time.Time, refresh func()) error {
+	if updates == nil {
+		return next.scan(ctx, prev, mode)
+	}
+	done := make(chan error, 1)
+	go func() { done <- next.scan(ctx, prev, mode) }()
+	for {
+		select {
+		case err := <-done:
+			return err
+		case <-updates:
+			refresh()
+		}
+	}
 }

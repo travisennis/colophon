@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"os"
+
+	"github.com/travisennis/colophon/internal/bookagent"
 )
 
 // Diagnostic status values reported by Check.
@@ -36,14 +38,38 @@ type CheckTotals struct {
 
 // CheckReport is the deterministic offline diagnostics result for one root.
 type CheckReport struct {
-	Files  []Diagnostic `json:"files"`
-	Totals CheckTotals  `json:"totals"`
+	Classifications *ClassificationTotals `json:"classifications,omitempty"`
+	Files           []Diagnostic          `json:"files"`
+	Totals          CheckTotals           `json:"totals"`
+}
+
+type ClassificationTotals struct {
+	Matched   int `json:"matched"`
+	Unmatched int `json:"unmatched"`
+	Conflicts int `json:"conflicts"`
 }
 
 // Check inspects each top-level EPUB candidate under dir without starting a
 // server. It distinguishes recoverable per-file warnings from fatal package
 // errors and reports totals. Relative names only are included in the report.
 func Check(dir string) (CheckReport, error) {
+	return CheckWithCSV(dir, "")
+}
+
+// CheckWithCSV also validates a configured classification table, even if
+// there are no EPUBs to match. Only aggregate counts include unmatched rows.
+func CheckWithCSV(dir, path string) (CheckReport, error) {
+	var table *bookagent.Table
+	if path != "" {
+		data, err := bookagent.Read(path)
+		if err != nil {
+			return CheckReport{}, err
+		}
+		table, err = bookagent.Parse(data)
+		if err != nil {
+			return CheckReport{}, err
+		}
+	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return CheckReport{}, err
@@ -55,8 +81,11 @@ func Check(dir string) (CheckReport, error) {
 		return CheckReport{}, err
 	}
 	report := CheckReport{Files: make([]Diagnostic, 0, len(names))}
+	if table != nil {
+		report.Classifications = &ClassificationTotals{Unmatched: len(table.Rows)}
+	}
 	for _, name := range names {
-		_, warnings, err := inspectCandidate(root, name)
+		candidate, warnings, err := inspectCandidate(root, name)
 		if errors.Is(err, errSkipped) {
 			continue
 		}
@@ -75,6 +104,17 @@ func Check(dir string) (CheckReport, error) {
 			})
 			report.Totals.Errors++
 			continue
+		}
+		if table != nil {
+			if c, ok := table.Rows[name]; ok {
+				report.Classifications.Matched++
+				report.Classifications.Unmatched--
+				pub := Publication{PublicationDate: candidate.pub.PublicationDate, Series: candidate.pub.Series, Classification: &c}
+				if conflicts := pub.Conflicts(); len(conflicts) > 0 {
+					report.Classifications.Conflicts++
+					warnings = append(warnings, conflicts...)
+				}
+			}
 		}
 		status := StatusOK
 		if len(warnings) > 0 {

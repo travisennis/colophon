@@ -30,6 +30,7 @@ var (
 type Option func(*openConfig)
 
 type openConfig struct {
+	configFile   string
 	cacheBase    string
 	now          func() time.Time
 	newEditionID func(digest [32]byte, name string, used map[string]bool) string

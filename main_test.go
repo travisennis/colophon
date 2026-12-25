@@ -308,3 +308,46 @@ func waitForLine(t *testing.T, out *safeBuffer, prefix string, timeout time.Dura
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+func TestConfigCheckAndFlagPrecedence(t *testing.T) {
+	state, books := t.TempDir(), t.TempDir()
+	config := filepath.Join(state, "settings.json")
+	write := func(name, body string) {
+		if err := os.WriteFile(name, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(config, `{"libraryCSV":"data.csv","listen":"invalid","cacheDir":"not-used","rescanInterval":"1h"}`)
+	csv := filepath.Join(state, "data.csv")
+	write(csv, "filename,kind,genre,form,word_count,length_class,pages_est,pages_print,first_publish_year,series,series_index,ol_work_key,source\nother.epub,fiction,,,,,,,,,,,\n")
+	var report bytes.Buffer
+	if err := run(t.Context(), []string{"-config", config, "-check", "-json", books}, &report); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(report.String(), `"unmatched": 1`) || strings.Contains(report.String(), "other.epub") {
+		t.Fatalf("report %s", report.String())
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	out := &safeBuffer{}
+	done := make(chan error, 1)
+	go func() {
+		done <- run(ctx, []string{"-config", config, "-listen", "127.0.0.1:0", "-cache-dir", filepath.Join(state, "actual"), books}, out)
+	}()
+	waitForLine(t, out, "scan complete: ", 5*time.Second)
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(state, "not-used")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("ignored cache override %v", err)
+	}
+	write(csv, "filename,kind\ntruncated")
+	if err := run(t.Context(), []string{"-config", config, "-check", books}, io.Discard); err == nil {
+		t.Fatal("accepted incomplete CSV")
+	}
+	write(config, `{"libraryCsv":"data.csv"}`)
+	if err := run(t.Context(), []string{"-config", config, "-check", books}, io.Discard); err == nil {
+		t.Fatal("accepted unknown setting")
+	}
+}
