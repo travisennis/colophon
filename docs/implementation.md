@@ -69,11 +69,13 @@ The [compatibility log](reader-compatibility.md) includes the generator, protoco
 
 **Verification.** Tested the [synthetic shelf](reader-compatibility.md) in headless Chrome at 1280, 375 and 320 CSS pixels with JavaScript enabled and disabled. Search, group selection, reversing order, paging, detail navigation, browser back and forward and byte-identical downloads passed. Also checked keyboard focus, empty results, blocked cover requests and escaped input. The narrow checks used mobile emulation. Physical phone browsers remain untested. The original book-agent catalog stays available through the migration.
 
-## [ ] 09 · Use optional classifications
+## [x] 09 · Use optional classifications
 
 **Requires 08.** Add strict configuration parsing and a book-agent CSV adapter with independent refresh. Map filename, kind, semicolon-separated genre, form, word count, length class, page fields, first publication year, series fields, work key and source. Add classification facets to both presentations. Preserve original values for conflict reporting.
 
 **Done when** a CSV edit updates shelves without opening an EPUB. Test quoted commas, missing cells, duplicate filenames, unmatched rows, conflicting series positions, partial writes and absent configuration. A clean directory-only install continues to work.
+
+**Verification.** See [configuration and CSV rules](../README.md#optional-book-agent-classifications). With a warm synthetic shelf and an hourly EPUB scan, editing the table changed the genre feed and its validator with zero source opens. Disabling the source removed all five extra shelves. Tested malformed and partial updates, exact matching, data isolation, series conflicts, header validation, CSV fuzzing and command-line overrides. Chrome checks covered classification navigation and word-count sorting at 1280 pixels and at 320 pixels without JavaScript.
 
 ## [ ] 10 · Add private reading context
 

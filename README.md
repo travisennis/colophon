@@ -2,7 +2,7 @@
 
 A metadata-first EPUB library and OPDS server for a directory of books.
 
-**Status — slice 08 complete.** The executable scans top-level EPUBs, preserves EPUB 2 and 3 publication metadata, serves OPDS navigation and acquisition feeds, and downloads verified original EPUB bytes. A private per-root SQLite cache now stores normalized metadata and source fingerprints so a restart with unchanged files opens zero EPUB contents. The server picks up changes in the background. OPDS readers can fetch JPEG covers and thumbnails. The browser catalog and all of its assets ship inside the same executable. Follow the [implementation slices](docs/implementation.md) for progress and the [design](docs/design.md) for decisions.
+**Status — slice 09 complete.** The executable scans top-level EPUBs, preserves EPUB 2 and 3 publication metadata, serves OPDS navigation and acquisition feeds, and downloads verified original EPUB bytes. A private per-root SQLite cache now stores normalized metadata and source fingerprints so a restart with unchanged files opens zero EPUB contents. The server picks up changes in the background. OPDS readers can fetch JPEG covers and thumbnails. The browser catalog and all of its assets ship inside the same executable. An optional book-agent CSV adds classification shelves to both interfaces. Follow the [implementation slices](docs/implementation.md) for progress and the [design](docs/design.md) for decisions.
 
 ## Run from source
 
@@ -19,7 +19,7 @@ CGO_ENABLED=0 go build -o colophon .
 
 Open the [browser library](http://127.0.0.1:8766/) or point an OPDS reader at the [OPDS catalog](http://127.0.0.1:8766/opds) or run `curl -fsS http://127.0.0.1:8766/opds` in another terminal. The navigation feed links to the acquisition feed at `/opds/books`, whose entries link to original EPUB downloads at `/books/{id}/download`. The [health check](http://127.0.0.1:8766/healthz) stays available for scripts. Stop with Ctrl-C. To install on this machine, run `CGO_ENABLED=0 go install .` with your Go bin directory on PATH.
 
-Flags: `-listen` selects the listen address (default `127.0.0.1:8766`), `-cache-dir` selects the base directory for private per-root caches, `-reset-cache` removes the cache for the given library directory and exits, `-check` runs offline diagnostics and `-json` formats `-check` as JSON. `-json` requires `-check`; `-reset-cache` cannot be combined with `-check`. Unknown keys and a cache path inside the library are rejected.
+The optional `-config` flag loads settings from JSON. `-listen` selects the listen address (default `127.0.0.1:8766`), `-cache-dir` selects the base directory for private per-root caches, `-reset-cache` removes the cache for the given library directory and exits, `-check` runs offline diagnostics and `-json` formats `-check` as JSON. `-json` requires `-check`; `-reset-cache` cannot be combined with `-check`. Unknown keys and a cache path inside the library are rejected.
 
 See the [reader compatibility checklist](docs/reader-compatibility.md) for the synthetic shelf, measured performance and observed client limitations.
 
@@ -44,6 +44,42 @@ curl -fsSG --data-urlencode 'q=Café & Thé' http://127.0.0.1:8766/opds/search
 Search uses a case- and accent-insensitive substring across titles, contributors, series, identifiers, subjects and filenames. The same `q` filter works on book lists and group directories. Directory counts reflect the filter. Follow the returned group links to see matching books.
 
 Pages start at 1 and contain 30 entries by default. Use `limit` from 1 to 100 and follow the feed's `next` links to preserve the query. Book lists accept `sort=title`, `sort=author`, `sort=published` and `sort=recent`. An individual series also accepts `sort=position`. Add `reverse=1` to reverse the order. Missing dates, author names and series positions stay last. A refresh can change page boundaries between requests. Readers can send a feed's ETag back in `If-None-Match` to check for changes.
+
+## Optional book-agent classifications
+
+Running `colophon DIRECTORY` uses the EPUBs alone. To opt in, use the [example configuration](colophon.example.json) from a checkout next to book-agent. The following commands check the data locally and then start the server.
+
+```sh
+./colophon -config colophon.example.json -check "$HOME/Books"
+./colophon -config colophon.example.json "$HOME/Books"
+```
+
+For other layouts, create a local JSON file such as `colophon.local.json`. All four keys are optional. Paths resolve relative to the configuration file. Explicit command-line flags override the corresponding settings.
+
+```json
+{
+  "listen": "127.0.0.1:8766",
+  "cacheDir": "./cache",
+  "rescanInterval": "1m",
+  "libraryCSV": "../book-agent/library.csv"
+}
+```
+
+Use a cache directory outside the EPUB library. The JSON object must be valid UTF-8, at most 64 KiB, with unique, case-sensitive keys and nonblank string values. Unknown keys are rejected. Only `libraryCSV` changes while running. Restart to change server settings.
+
+**Visibility.** Anyone who can reach the server can browse enabled classifications. Colophon reads the designated CSV locally and does not fetch external descriptions or contact Open Library. Reading logs, ratings, notes and shortlists are outside this import. To disable the classification source, remove the `libraryCSV` key and save a valid configuration, such as `{}`. The next poll removes the classification views. Deleting the configuration file also disables them. A missing CSV alone keeps the last good data in memory.
+
+**Table format.** Use the 13 headers below in any order. Match the exact filename including case and extension. Quote commas using standard CSV rules. Keep empty fields in the row, including trailing fields.
+
+```csv
+filename,kind,genre,form,word_count,length_class,pages_est,pages_print,first_publish_year,series,series_index,ol_work_key,source
+"River, North.epub",fiction,adventure; mystery,novel,65400,novel,218,240,1998,Orbit,2.5,OL123W,curated+derived
+```
+
+- Once at least one book matches, browse Kinds, Genres, Forms, Length classes and First publication years. OPDS exposes these under `/opds/kinds`, `/opds/genres`, `/opds/forms`, `/opds/lengths` and `/opds/years`. The browser and JSON API use the corresponding `shelf` parameter. Use `sort=length` for word count.
+- Explicit series and numeric positions control the series shelf. A blank position keeps the position of the matching embedded series. A blank series name keeps the EPUB series. First publication year takes priority for year grouping and publication sorting. Details retain the original publication date and distinguish print from estimated pages. Differences appear in book details and local diagnostics.
+- `-check` and `-check -json` report matched books, unmatched rows and books with conflicts. Unmatched rows never create books. Duplicate filenames, missing columns, incomplete records, invalid numbers and header-only files reject the whole update. The CSV must be UTF-8 and at most 32 MiB.
+- Colophon checks for changes at least once per second during normal operation, independently of EPUB scans. Live edits need two identical reads before publication. Invalid updates keep the previous valid table for that source until corrected. Use atomic replacement when writing the CSV, since a paused write ending at a complete row can look like a valid shorter table. Classification data stays in memory and never changes an EPUB or its cached metadata.
 
 ## Covers and thumbnails
 
