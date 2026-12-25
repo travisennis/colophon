@@ -82,6 +82,8 @@ Configure individual read-only CSV paths relative to the config file. A missing 
 
 Use book-agent's confirmed versus possible match semantics for history and set-aside events. Validate parity on synthetic shared cases. A possible match is a separate review state. Never infer completion from a rating or a skipped series number. Keep shortlist, read status, ratings and history private by default. Require explicit exposure of personal shelves on a shared listener. Never export notes or set-aside reasons. Do not read inboxes, archives, credentials or case files.
 
+The [reading allowlist](../README.md#private-reading-shelves) applies equally to every listener. Disabled inputs stay unopened. Project allowed fields before computing validators or rendering either interface. Never persist reading records in the EPUB cache. A changed configuration revokes the old projection at the next poll. A malformed configuration fails closed for reading data. Same-path edits to the data files retain the last validated snapshot until a coherent update is ready.
+
 ## Resource and privacy constraints
 
 Bound ZIP entry count, XML bytes, decompression, decoded image dimensions, concurrent jobs and request duration. Reject archive paths escaping the package, external fetches, unsupported image formats and unsafe markup. No archive extraction to disk. Use escaped templates, restrictive browser content policy, same-origin requests and no analytics. Keep logs free of personal queries and absolute book paths by default. Disable arbitrary path downloads. LAN users with access can download the collection. Recommend a private network or authenticated TLS proxy for remote use. No direct public exposure.

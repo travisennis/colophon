@@ -77,11 +77,13 @@ The [compatibility log](reader-compatibility.md) includes the generator, protoco
 
 **Verification.** See [configuration and CSV rules](../README.md#optional-book-agent-classifications). With a warm synthetic shelf and an hourly EPUB scan, editing the table changed the genre feed and its validator with zero source opens. Disabling the source removed all five extra shelves. Tested malformed and partial updates, exact matching, data isolation, series conflicts, header validation, CSV fuzzing and command-line overrides. Chrome checks covered classification navigation and word-count sorting at 1280 pixels and at 320 pixels without JavaScript.
 
-## [ ] 10 · Add private reading context
+## [x] 10 · Add private reading context
 
 **Requires 09.** Implement opt-in shortlist, read, unread, uncertain, set-aside and reading history views. Mirror confirmed and possible matching with synthetic regression cases. Add last-read sort and owned-series context. Treat ratings as optional. Expose only explicitly enabled shelves. Keep user notes and match evidence local.
 
 **Done when** ambiguous matches stay out of definitive shelves, rereads retain multiple events and removing configuration hides data immediately. Verify anonymous default responses, search, navigation counts, validators and logs do not reveal disabled data. Compare results with the existing catalog locally before retiring its refresh step. Leave book-agent unchanged until that migration is approved.
+
+**Verification.** [Reading setup and visibility](../README.md#private-reading-shelves) cover each opt-in. Compared per-book confirmed and possible completion and set-aside counts and shortlist membership locally with both the saved catalog and book-agent recomputed on its metadata. Both comparisons agreed. The existing refresh step remains in place. Automated checks cover duplicate and undated events, ISBN conflicts, reviewed aliases, privacy across routes and validators, cache isolation, edited and removed configuration, and rating-only use. Chrome checks used synthetic books at 320 and 1280 pixels.
 
 ## [ ] 11 · Package and release
 

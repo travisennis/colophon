@@ -2,7 +2,7 @@
 
 A metadata-first EPUB library and OPDS server for a directory of books.
 
-**Status — slice 09 complete.** The executable scans top-level EPUBs, preserves EPUB 2 and 3 publication metadata, serves OPDS navigation and acquisition feeds, and downloads verified original EPUB bytes. A private per-root SQLite cache now stores normalized metadata and source fingerprints so a restart with unchanged files opens zero EPUB contents. The server picks up changes in the background. OPDS readers can fetch JPEG covers and thumbnails. The browser catalog and all of its assets ship inside the same executable. An optional book-agent CSV adds classification shelves to both interfaces. Follow the [implementation slices](docs/implementation.md) for progress and the [design](docs/design.md) for decisions.
+**Status — slice 10 complete.** The executable scans top-level EPUBs, preserves EPUB 2 and 3 publication metadata, serves OPDS navigation and acquisition feeds, and downloads verified original EPUB bytes. A private per-root SQLite cache now stores normalized metadata and source fingerprints so a restart with unchanged files opens zero EPUB contents. The server picks up changes in the background. OPDS readers can fetch JPEG covers and thumbnails. The browser catalog and all of its assets ship inside the same executable. An optional book-agent CSV adds classification shelves to both interfaces. Personal reading shelves require an explicit allowlist. Follow the [implementation slices](docs/implementation.md) for progress and the [design](docs/design.md) for decisions.
 
 ## Run from source
 
@@ -54,7 +54,7 @@ Running `colophon DIRECTORY` uses the EPUBs alone. To opt in, use the [example c
 ./colophon -config colophon.example.json "$HOME/Books"
 ```
 
-For other layouts, create a local JSON file such as `colophon.local.json`. All four keys are optional. Paths resolve relative to the configuration file. Explicit command-line flags override the corresponding settings.
+For other layouts, create a local JSON file such as `colophon.local.json`. All keys are optional. Paths resolve relative to the configuration file. Explicit command-line flags override the corresponding settings.
 
 ```json
 {
@@ -65,9 +65,9 @@ For other layouts, create a local JSON file such as `colophon.local.json`. All f
 }
 ```
 
-Use a cache directory outside the EPUB library. The JSON object must be valid UTF-8, at most 64 KiB, with unique, case-sensitive keys and nonblank string values. Unknown keys are rejected. Only `libraryCSV` changes while running. Restart to change server settings.
+Use a cache directory outside the EPUB library. The JSON object must be valid UTF-8, at most 64 KiB, with unique, case-sensitive keys and nonblank string values. Unknown keys are rejected. Book-agent paths and reading visibility can change while running. Restart to change server settings.
 
-**Visibility.** Anyone who can reach the server can browse enabled classifications. Colophon reads the designated CSV locally and does not fetch external descriptions or contact Open Library. Reading logs, ratings, notes and shortlists are outside this import. To disable the classification source, remove the `libraryCSV` key and save a valid configuration, such as `{}`. The next poll removes the classification views. Deleting the configuration file also disables them. A missing CSV alone keeps the last good data in memory.
+**Visibility.** Anyone who can reach the server can browse enabled classifications. Colophon reads the designated CSV locally and does not fetch external descriptions or contact Open Library. Reading shelves require a [separate opt-in](#private-reading-shelves). To disable the classification source, remove the `libraryCSV` key and save a valid configuration, such as `{}`. The next poll removes the classification views. Deleting the configuration file also disables them. A missing CSV alone keeps the last good data in memory.
 
 **Table format.** Use the 13 headers below in any order. Match the exact filename including case and extension. Quote commas using standard CSV rules. Keep empty fields in the row, including trailing fields.
 
@@ -80,6 +80,46 @@ filename,kind,genre,form,word_count,length_class,pages_est,pages_print,first_pub
 - Explicit series and numeric positions control the series shelf. A blank position keeps the position of the matching embedded series. A blank series name keeps the EPUB series. First publication year takes priority for year grouping and publication sorting. Details retain the original publication date and distinguish print from estimated pages. Differences appear in book details and local diagnostics.
 - `-check` and `-check -json` report matched books, unmatched rows and books with conflicts. Unmatched rows never create books. Duplicate filenames, missing columns, incomplete records, invalid numbers and header-only files reject the whole update. The CSV must be UTF-8 and at most 32 MiB.
 - Colophon checks for changes at least once per second during normal operation, independently of EPUB scans. Live edits need two identical reads before publication. Invalid updates keep the previous valid table for that source until corrected. Use atomic replacement when writing the CSV, since a paused write ending at a complete row can look like a valid shorter table. Classification data stays in memory and never changes an EPUB or its cached metadata.
+
+## Private reading shelves
+
+**Any client that can reach Colophon can see everything you enable.** There is no sign-in. Keep the default loopback listener for personal use. Opting in also puts the selected information on book cards, details, search results, JSON and OPDS feeds. A reader may keep copies of content it has already downloaded.
+
+Save this example as `colophon.local.json` next to the executable in a checkout beside book-agent. It shares the shortlist and confirmed read status on loopback. Add only the other views you want to `exposeReading`. Omit unused paths.
+
+```json
+{
+  "listen": "127.0.0.1:8766",
+  "historyCSV": "../book-agent/reading-log.csv",
+  "shortlistCSV": "../book-agent/reading-shortlist.csv",
+  "setAsideCSV": "../book-agent/did-not-finish.csv",
+  "ratingsCSV": "../book-agent/reading-ratings.csv",
+  "aliasesJSON": "../book-agent/identity-aliases.json",
+  "exposeReading": "shortlist,read"
+}
+```
+
+```sh
+./colophon -config colophon.local.json -check "$HOME/Books"
+./colophon -config colophon.local.json "$HOME/Books"
+```
+
+Paths alone leave reading data disabled. The same policy applies on loopback and LAN listeners. Use the names below with `/opds/NAME`, `/?shelf=NAME` or `/api/books?shelf=NAME`. Disabled shelves return 404.
+
+| Name | Source | Visible information |
+|---|---|---|
+| `shortlist` | `shortlistCSV` | Exact filename matches, including case and extension |
+| `read` | `historyCSV` | Confirmed completions and counts of owned and read editions in each series |
+| `unread` | `historyCSV` | No confirmed or possible completion in the log |
+| `uncertain` | `historyCSV` or `setAsideCSV` | Possible completion without a confirmed one, or a possible set-aside |
+| `set-aside` | `setAsideCSV` | Confirmed set-asides, independent of completion status |
+| `history` | `historyCSV` | One entry per owned edition with every confirmed completion date, newest first, including repeated and undated events |
+
+The optional `ratings` setting adds 1–5 stars from `ratingsCSV` to matching books. It has no shelf and implies no completion. The history shelf enables `sort=last-read` on book lists. Unknown dates sort last in both directions. In JSON, an empty date string represents an undated event. Opening a series shows the positions as stored. Gaps imply nothing about ownership or reading.
+
+Use book-agent's CSV headers and month/day/year dates. Colophon checks ISBN validity, accepts matching titles or title variants with a shared creator, and can use explicitly reviewed pairs from `aliasesJSON`. Conflicting ISBN metadata and title-only matches require review. No notes, reasons, alias evidence or unmatched log entries appear in catalog responses. Personal records are kept in memory and never written to the EPUB cache.
+
+Save changes by atomic file replacement. Colophon checks the enabled files together and accepts edits after two stable polls. Invalid updates at the same paths keep the last valid data. Remove `exposeReading` or the configuration file to hide all reading data at the next poll (at most one second under normal operation). Invalid configuration also hides reading data. A source or visibility change clears the previous reading snapshot while its replacement is validated. Deleting a CSV alone does not revoke access.
 
 ## Covers and thumbnails
 
