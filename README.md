@@ -2,10 +2,24 @@
 
 A metadata-first EPUB library and OPDS server for a directory of books.
 
-**Status — release packaging and automatic image cleanup implemented.** The executable scans top-level EPUBs, preserves EPUB 2 and 3 publication metadata, serves OPDS navigation and acquisition feeds, and downloads verified original EPUB bytes. A private per-root SQLite cache now stores normalized metadata and source fingerprints so a restart with unchanged files opens zero EPUB contents. The server picks up changes in the background. OPDS readers can fetch JPEG covers and thumbnails. The browser catalog and all of its assets ship inside the same executable. An optional book-agent CSV adds classification shelves to both interfaces. Personal reading shelves require an explicit allowlist. Follow the [implementation slices](docs/implementation.md) for progress and the [design](docs/design.md) for decisions.
+Colophon scans top-level EPUBs, preserves EPUB 2 and 3 publication metadata, serves OPDS navigation and acquisition feeds, and downloads verified original EPUB bytes. A private per-root SQLite cache now stores normalized metadata and source fingerprints so a restart with unchanged files opens zero EPUB contents. The server picks up changes in the background. OPDS readers can fetch JPEG covers and thumbnails. The browser catalog and all of its assets ship inside the same executable. An optional book-agent CSV adds classification shelves to both interfaces. Personal reading shelves require an explicit allowlist. Follow the [implementation slices](docs/implementation.md) for progress and the [design](docs/design.md) for decisions.
 
 ## Install
 
+On Apple silicon or Linux (x86-64 and ARM64), install from the
+[Homebrew tap](https://github.com/travisennis/homebrew-tap).
+
+```sh
+brew install travisennis/tap/colophon
+colophon "$HOME/Books"
+```
+
+Open [the library](http://127.0.0.1:8766/) or use
+`http://127.0.0.1:8766/opds` in your OPDS reader. Stop with Ctrl-C.
+Upgrade with `brew upgrade travisennis/tap/colophon`.
+
+Standalone archives and SHA-256 checksums are available on the
+[releases page](https://github.com/travisennis/colophon/releases/latest).
 See [installation, optional services, upgrades and rollback](packaging/INSTALL.md) and [release builds and benchmarks](docs/release.md). Run `./colophon -version` without a library to check the version and commit. Colophon uses the [MIT license](LICENSE).
 
 ## Run from source
