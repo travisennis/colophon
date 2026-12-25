@@ -2,7 +2,7 @@
 
 A metadata-first EPUB library and OPDS server for a directory of books.
 
-**Status — slice 07 complete.** The executable scans top-level EPUBs, preserves EPUB 2 and 3 publication metadata, serves OPDS navigation and acquisition feeds, and downloads verified original EPUB bytes. A private per-root SQLite cache now stores normalized metadata and source fingerprints so a restart with unchanged files opens zero EPUB contents. The server picks up changes in the background. OPDS readers can fetch JPEG covers and thumbnails. The web catalog is planned. Follow the [implementation slices](docs/implementation.md) for progress and the [design](docs/design.md) for decisions.
+**Status — slice 08 complete.** The executable scans top-level EPUBs, preserves EPUB 2 and 3 publication metadata, serves OPDS navigation and acquisition feeds, and downloads verified original EPUB bytes. A private per-root SQLite cache now stores normalized metadata and source fingerprints so a restart with unchanged files opens zero EPUB contents. The server picks up changes in the background. OPDS readers can fetch JPEG covers and thumbnails. The browser catalog and all of its assets ship inside the same executable. Follow the [implementation slices](docs/implementation.md) for progress and the [design](docs/design.md) for decisions.
 
 ## Run from source
 
@@ -17,11 +17,19 @@ CGO_ENABLED=0 go build -o colophon .
 ./colophon "$HOME/Books"
 ```
 
-Open the [OPDS catalog](http://127.0.0.1:8766/opds) or run `curl -fsS http://127.0.0.1:8766/opds` in another terminal. The navigation feed links to the acquisition feed at `/opds/books`, whose entries link to original EPUB downloads at `/books/{id}/download`. The [health check](http://127.0.0.1:8766/healthz) stays available for scripts. Stop with Ctrl-C. To install on this machine, run `CGO_ENABLED=0 go install .` with your Go bin directory on PATH.
+Open the [browser library](http://127.0.0.1:8766/) or point an OPDS reader at the [OPDS catalog](http://127.0.0.1:8766/opds) or run `curl -fsS http://127.0.0.1:8766/opds` in another terminal. The navigation feed links to the acquisition feed at `/opds/books`, whose entries link to original EPUB downloads at `/books/{id}/download`. The [health check](http://127.0.0.1:8766/healthz) stays available for scripts. Stop with Ctrl-C. To install on this machine, run `CGO_ENABLED=0 go install .` with your Go bin directory on PATH.
 
 Flags: `-listen` selects the listen address (default `127.0.0.1:8766`), `-cache-dir` selects the base directory for private per-root caches, `-reset-cache` removes the cache for the given library directory and exits, `-check` runs offline diagnostics and `-json` formats `-check` as JSON. `-json` requires `-check`; `-reset-cache` cannot be combined with `-check`. Unknown keys and a cache path inside the library are rejected.
 
 See the [reader compatibility checklist](docs/reader-compatibility.md) for the synthetic shelf, measured performance and observed client limitations.
+
+## Browser library
+
+The [library](http://127.0.0.1:8766/) shows one page at a time. Select Authors, Series or Subjects, then a group to narrow the shelf. Search within the group or select Books to start over. Sort by title, author, publication date or first-seen date, and use the arrow to reverse the order. Author sorting uses the first author's EPUB filing name when present. The address captures the current group, search, order and page for bookmarks and browser history.
+
+Open a book for its full cover, author and translator credits, embedded description and publication details. Download from either the shelf or detail page. Navigation, search, sorting, pagination and downloads work without JavaScript. With JavaScript, the search field previews five matches and the browser remembers the grid or list preference locally. No external scripts, fonts or image services are required.
+
+The JSON list at [`/api/books`](http://127.0.0.1:8766/api/books) accepts the browser's query string. For example, try [the first ten books ordered by author](http://127.0.0.1:8766/api/books?sort=author&limit=10). Follow `next` and `previous` for JSON pages. A book's `url` opens its HTML detail page. Use `/api/books/{id}` for the detail object. Use `shelf=authors`, `shelf=series` or `shelf=subjects` for a paged directory. Each group's browser URL includes its opaque `group` value.
 
 ## Browse and search
 
@@ -35,7 +43,7 @@ curl -fsSG --data-urlencode 'q=Café & Thé' http://127.0.0.1:8766/opds/search
 
 Search uses a case- and accent-insensitive substring across titles, contributors, series, identifiers, subjects and filenames. The same `q` filter works on book lists and group directories. Directory counts reflect the filter. Follow the returned group links to see matching books.
 
-Pages start at 1 and contain 30 entries by default. Use `limit` from 1 to 100 and follow the feed's `next` links to preserve the query. Book lists accept `sort=title` or `sort=recent`. An individual series also accepts `sort=position`. A refresh can change page boundaries between requests. Readers can send a feed's ETag back in `If-None-Match` to check for changes.
+Pages start at 1 and contain 30 entries by default. Use `limit` from 1 to 100 and follow the feed's `next` links to preserve the query. Book lists accept `sort=title`, `sort=author`, `sort=published` and `sort=recent`. An individual series also accepts `sort=position`. Add `reverse=1` to reverse the order. Missing dates, author names and series positions stay last. A refresh can change page boundaries between requests. Readers can send a feed's ETag back in `If-None-Match` to check for changes.
 
 ## Covers and thumbnails
 

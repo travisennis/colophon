@@ -61,11 +61,13 @@ On an Apple M5, `go test -run '^$' -bench CoverPair -benchtime=3x ./internal/lib
 
 The [compatibility log](reader-compatibility.md) includes the generator, protocol checks, Knossos results and baseline measurements. The CrossPoint X3 running firmware 2.1.0 reached page two, displayed covers, downloaded and opened Beacon 30, and showed Beacon 33 first in Recently Added without a server restart. On-device search found Beacon 31.
 
-## [ ] 08 · Replace the monolithic web catalog
+## [x] 08 · Replace the monolithic web catalog
 
 **Requires 05–06.** Embed templates, CSS and JavaScript. Implement a responsive cover grid, URL-backed search and filters, reversible sorts, book details, accessible pagination and download links. Use paged JSON for progressive enhancement and lazy image URLs. Keep readable HTML without JavaScript. Include source attribution for descriptions and separate author and translator credits.
 
 **Done when** the first response contains one page with no inline covers or local paths. Phone and desktop can download original bytes. Verify keyboard navigation, back/forward, narrow screens, empty shelves, broken images and text escaping. Changing one book leaves other cached images reusable.
+
+**Verification.** Tested the [synthetic shelf](reader-compatibility.md) in headless Chrome at 1280, 375 and 320 CSS pixels with JavaScript enabled and disabled. Search, group selection, reversing order, paging, detail navigation, browser back and forward and byte-identical downloads passed. Also checked keyboard focus, empty results, blocked cover requests and escaped input. The narrow checks used mobile emulation. Physical phone browsers remain untested. The original book-agent catalog stays available through the migration.
 
 ## [ ] 09 · Use optional classifications
 
