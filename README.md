@@ -37,7 +37,7 @@ CGO_ENABLED=0 go build -o colophon .
 
 Open the [browser library](http://127.0.0.1:8766/) or point an OPDS reader at the [OPDS catalog](http://127.0.0.1:8766/opds) or run `curl -fsS http://127.0.0.1:8766/opds` in another terminal. The navigation feed links to the acquisition feed at `/opds/books`, whose entries link to original EPUB downloads at `/books/{id}/download`. The [health check](http://127.0.0.1:8766/healthz) stays available for scripts. Stop with Ctrl-C. To install on this machine, run `CGO_ENABLED=0 go install .` with your Go bin directory on PATH.
 
-The optional `-config` flag loads settings from JSON. `-listen` selects the listen address (default `127.0.0.1:8766`), `-cache-dir` selects the base directory for private per-root caches, `-reset-cache` removes the cache for the given library directory and exits, `-check` runs offline diagnostics and `-json` formats `-check` as JSON. `-json` requires `-check`; `-reset-cache` cannot be combined with `-check`. Unknown keys and a cache path inside the library are rejected.
+The optional `-config` flag loads settings from JSON. When it is omitted, Colophon uses the default user configuration file if present (see [Optional book-agent classifications](#optional-book-agent-classifications)). `-listen` selects the listen address (default `127.0.0.1:8766`), `-cache-dir` selects the base directory for private per-root caches, `-reset-cache` removes the cache for the given library directory and exits, `-check` runs offline diagnostics and `-json` formats `-check` as JSON. `-json` requires `-check`; `-reset-cache` cannot be combined with `-check`. Unknown keys and a cache path inside the library are rejected.
 
 See the [reader compatibility checklist](docs/reader-compatibility.md) for the synthetic shelf, measured performance and observed client limitations.
 
@@ -65,7 +65,7 @@ Pages start at 1 and contain 30 entries by default. Use `limit` from 1 to 100 an
 
 ## Optional book-agent classifications
 
-Running `colophon DIRECTORY` uses the EPUBs alone. To opt in, use the [example configuration](colophon.example.json) from a checkout next to book-agent. The following commands check the data locally and then start the server.
+Running `colophon DIRECTORY` without a configuration file uses the EPUBs alone. To opt in, use the [example configuration](colophon.example.json) from a checkout next to book-agent. The following commands check the data locally and then start the server.
 
 ```sh
 ./colophon -config colophon.example.json -check "$HOME/Books"
@@ -73,6 +73,8 @@ Running `colophon DIRECTORY` uses the EPUBs alone. To opt in, use the [example c
 ```
 
 For other layouts, create a local JSON file such as `colophon.local.json`. All keys are optional. Paths resolve relative to the configuration file. Explicit command-line flags override the corresponding settings.
+
+Without `-config`, Colophon reads `colophon/colophon.json` from the user config directory when that file exists: `$XDG_CONFIG_HOME/colophon/colophon.json` when `XDG_CONFIG_HOME` is set to an absolute path, and `~/.config/colophon/colophon.json` otherwise, including on macOS. An explicit `-config` path takes precedence over the default file. A missing default file means no configuration; an invalid default file stops startup. Relative paths in the default file resolve against its directory.
 
 ```json
 {
@@ -103,7 +105,7 @@ filename,kind,genre,form,word_count,length_class,pages_est,pages_print,first_pub
 
 **Any client that can reach Colophon can see everything you enable.** There is no sign-in. Keep the default loopback listener for personal use. Opting in also puts the selected information on book cards, details, search results, JSON and OPDS feeds. A reader may keep copies of content it has already downloaded.
 
-Save this example as `colophon.local.json` next to the executable in a checkout beside book-agent. It shares the shortlist and confirmed read status on loopback. Add only the other views you want to `exposeReading`. Omit unused paths.
+Save this example as `colophon.local.json` next to the executable in a checkout beside book-agent, or as `colophon/colophon.json` in the [user config directory](#optional-book-agent-classifications) (`~/.config` or `$XDG_CONFIG_HOME`) without `-config` (adjusting relative paths to that directory). It shares the shortlist and confirmed read status on loopback. Add only the other views you want to `exposeReading`. Omit unused paths.
 
 ```json
 {

@@ -413,6 +413,40 @@ func TestLoadMissingFile(t *testing.T) {
 	}
 }
 
+func TestDefaultPathUsesHomeDotConfig(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	want := filepath.Join(home, ".config", "colophon", "colophon.json")
+	if got := config.DefaultPath(); got != want {
+		t.Fatalf("DefaultPath() = %q, want %q", got, want)
+	}
+}
+
+func TestDefaultPathPrefersAbsoluteXDGConfigHome(t *testing.T) {
+	home, xdg := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+	want := filepath.Join(xdg, "colophon", "colophon.json")
+	if got := config.DefaultPath(); got != want {
+		t.Fatalf("DefaultPath() = %q, want %q", got, want)
+	}
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join("relative", "config"))
+	want = filepath.Join(home, ".config", "colophon", "colophon.json")
+	if got := config.DefaultPath(); got != want {
+		t.Fatalf("DefaultPath() with relative XDG_CONFIG_HOME = %q, want %q", got, want)
+	}
+}
+
+func TestDefaultPathWithoutHome(t *testing.T) {
+	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "USERPROFILE", "home"} {
+		t.Setenv(key, "")
+	}
+	if got := config.DefaultPath(); got != "" {
+		t.Fatalf("DefaultPath() = %q, want empty", got)
+	}
+}
+
 func TestReadingRequiresExplicitExposure(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "settings.json")

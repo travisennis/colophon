@@ -21,6 +21,7 @@ import (
 )
 
 func TestCheck(t *testing.T) {
+	isolateConfig(t)
 	dir := t.TempDir()
 	for _, name := range []string{"a.EPUB", "b.epub", ".hidden.epub", "notes.txt"} {
 		if err := os.WriteFile(filepath.Join(dir, name), nil, 0600); err != nil {
@@ -60,6 +61,7 @@ func TestCheck(t *testing.T) {
 }
 
 func TestCheckDiagnosticsTextAndJSON(t *testing.T) {
+	isolateConfig(t)
 	dir := t.TempDir()
 	good, err := epubtest.Build(epubtest.Book{Title: "Good Book"})
 	if err != nil {
@@ -139,6 +141,7 @@ func TestCheckDiagnosticsTextAndJSON(t *testing.T) {
 }
 
 func TestResetCacheFlagUsesExplicitScope(t *testing.T) {
+	isolateConfig(t)
 	dir := t.TempDir()
 	cacheBase := filepath.Join(t.TempDir(), "cache")
 	data, err := epubtest.Build(epubtest.Book{Title: "Reset Me"})
@@ -225,6 +228,7 @@ func TestRoutes(t *testing.T) {
 }
 
 func TestRunPrintsWarningsAndServesCatalog(t *testing.T) {
+	isolateConfig(t)
 	dir := t.TempDir()
 	data, err := epubtest.Build(epubtest.Book{Title: "Good Book"})
 	if err != nil {
@@ -274,6 +278,15 @@ func TestRunPrintsWarningsAndServesCatalog(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("run did not stop after cancellation")
 	}
+}
+
+// isolateConfig points HOME (~/.config) at an empty temporary directory so a
+// real user configuration file cannot affect a test.
+func isolateConfig(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("XDG_CONFIG_HOME", "")
 }
 
 type safeBuffer struct {
@@ -349,6 +362,89 @@ func TestConfigCheckAndFlagPrecedence(t *testing.T) {
 	write(config, `{"libraryCsv":"data.csv"}`)
 	if err := run(t.Context(), []string{"-config", config, "-check", books}, io.Discard); err == nil {
 		t.Fatal("accepted unknown setting")
+	}
+}
+
+func TestDefaultConfigLookup(t *testing.T) {
+	home, books := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	configDir := filepath.Join(home, ".config", "colophon")
+	if err := os.MkdirAll(configDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	book, err := epubtest.Build(epubtest.Book{Title: "Default Config"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(books, "a.epub"), book, 0600); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(name, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const csvHeader = "filename,kind,genre,form,word_count,length_class,pages_est,pages_print,first_publish_year,series,series_index,ol_work_key,source\n"
+	write(filepath.Join(configDir, "data.csv"), csvHeader+"a.epub,fiction,,,,,,,,,,,\n")
+
+	// An existing config directory without the default file leaves the
+	// EPUB-only behavior unchanged.
+	var out bytes.Buffer
+	if err := run(t.Context(), []string{"-check", "-json", books}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "classifications") {
+		t.Fatalf("unexpected classifications without default config: %s", out.String())
+	}
+
+	write(filepath.Join(configDir, "colophon.json"), `{"libraryCSV":"data.csv","listen":"127.0.0.1:0","cacheDir":"cache","rescanInterval":"1h"}`)
+	out.Reset()
+	if err := run(t.Context(), []string{"-check", "-json", books}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), `"matched": 1`) {
+		t.Fatalf("default config not applied: %s", out.String())
+	}
+
+	// An explicit -config replaces the default file.
+	explicit := filepath.Join(home, "explicit.json")
+	write(explicit, `{}`)
+	out.Reset()
+	if err := run(t.Context(), []string{"-config", explicit, "-check", "-json", books}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "classifications") {
+		t.Fatalf("explicit config did not replace default: %s", out.String())
+	}
+	if err := run(t.Context(), []string{"-config", filepath.Join(home, "missing.json"), "-check", books}, io.Discard); err == nil {
+		t.Fatal("accepted missing explicit config")
+	}
+
+	// Server settings from the default file apply when flags are omitted.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	serverOut := &safeBuffer{}
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, []string{books}, serverOut) }()
+	catalogURL := waitForLine(t, serverOut, "Catalog: ", 5*time.Second)
+	waitForLine(t, serverOut, "scan complete: ", 5*time.Second)
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if strings.HasSuffix(catalogURL, ":8766/opds") {
+		t.Fatalf("default listen address used instead of default config: %s", catalogURL)
+	}
+	if _, err := os.Stat(filepath.Join(configDir, "cache")); err != nil {
+		t.Fatalf("default config cacheDir not applied: %v", err)
+	}
+
+	// A malformed default file stops startup.
+	write(filepath.Join(configDir, "colophon.json"), "{")
+	if err := run(t.Context(), []string{"-check", books}, io.Discard); err == nil {
+		t.Fatal("accepted malformed default config")
 	}
 }
 

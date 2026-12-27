@@ -10,7 +10,7 @@ awk -v file="$archive" '$2 == file' SHA256SUMS | shasum -a 256 -c - &&
 
 Checksums detect damaged files. Obtain the manifest from a trusted source. These builds are unsigned. Keep THIRD-PARTY.txt with the distribution. The dependency notices cover their respective components only. Colophon is distributed under the included MIT license.
 
-Enter the extracted directory and run `./colophon -version`, then `./colophon -cache-dir "$HOME/.cache/colophon" "$HOME/Books"`. Only the executable is required at runtime. Use an unprivileged account with read access to books and a private writable cache outside the library. Visit http://127.0.0.1:8766/opds and http://127.0.0.1:8766/ locally. Ctrl-C or SIGTERM stops the server. Keep the default loopback binding on untrusted networks.
+Enter the extracted directory and run `./colophon -version`, then `./colophon -cache-dir "$HOME/.cache/colophon" "$HOME/Books"`. Only the executable is required at runtime. Use an unprivileged account with read access to books and a private writable cache outside the library. Visit http://127.0.0.1:8766/opds and http://127.0.0.1:8766/ locally. Ctrl-C or SIGTERM stops the server. Keep the default loopback binding on untrusted networks. Without `-config`, Colophon reads `colophon/colophon.json` from the account's user config directory (`~/.config` or `$XDG_CONFIG_HOME`) when that file exists.
 
 ## Optional startup services
 

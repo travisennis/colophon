@@ -104,6 +104,22 @@ func Load(path string) (Config, error) {
 	return cfg, nil
 }
 
+// DefaultPath returns the per-user configuration file path,
+// $XDG_CONFIG_HOME/colophon/colophon.json when XDG_CONFIG_HOME is absolute
+// and ~/.config/colophon/colophon.json otherwise, on every platform. It
+// returns an empty string when the home directory cannot be determined.
+func DefaultPath() string {
+	dir := os.Getenv("XDG_CONFIG_HOME")
+	if dir == "" || !filepath.IsAbs(dir) {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return ""
+		}
+		dir = filepath.Join(home, ".config")
+	}
+	return filepath.Join(dir, "colophon", "colophon.json")
+}
+
 func parse(data []byte) (Config, error) {
 	if !utf8.Valid(data) {
 		return Config{}, errors.New("file is not valid UTF-8")
