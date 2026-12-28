@@ -87,10 +87,13 @@ func (h *handler) handleDownload(w http.ResponseWriter, r *http.Request) {
 	}
 	defer src.Close()
 
+	w.Header().Set("Cache-Control", "private, no-cache")
 	w.Header().Set("ETag", src.ETag)
 	w.Header().Set("Content-Type", library.EPUBMediaType)
 	w.Header().Set("Content-Disposition", attachmentDisposition(src.Name))
-	http.ServeContent(w, r, src.Name, src.ModTime, src.File)
+	// Omit Last-Modified so HTTP date validators cannot authorize a stale 304
+	// or 206 after a same-second replacement; src.ETag is the strong validator.
+	http.ServeContent(w, r, src.Name, time.Time{}, src.File)
 }
 
 // attachmentDisposition builds a safe Content-Disposition header with an
