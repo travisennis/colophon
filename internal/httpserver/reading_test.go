@@ -66,8 +66,8 @@ func TestPrivateReading(t *testing.T) {
 		if resp.StatusCode != status {
 			t.Fatalf("%s: got %d want %d", path, resp.StatusCode, status)
 		}
-		if status == 200 && live.Current().HasReading() && !strings.Contains(resp.Header.Get("Cache-Control"), "no-store") {
-			t.Fatal("cacheable personal response")
+		if live.Current().HasReading() && !strings.Contains(resp.Header.Get("Cache-Control"), "no-store") {
+			t.Fatalf("cacheable personal response %s at %s: %q", resp.Status, path, resp.Header.Get("Cache-Control"))
 		}
 		body := rec.Body.String()
 		for _, hidden := range []string{"PRIVATE", "OTHER_NOTE", "SECRET", "title_only", "title_author", "Other", "2000-02-03"} {

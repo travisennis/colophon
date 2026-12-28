@@ -3,6 +3,7 @@ package httpserver_test
 import (
 	"encoding/xml"
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -62,6 +63,64 @@ func TestSearchDiscoveryAndValidators(t *testing.T) {
 	}
 	if lib.SourceOpens() != before {
 		t.Fatal("catalog requests opened EPUBs")
+	}
+}
+
+func TestCatalogPreconditionsAndCacheControl(t *testing.T) {
+	dir := t.TempDir()
+	writeBook(t, dir, "one.epub", epubtest.Book{Title: "One"})
+	ts, _ := startServer(t, dir)
+	client := ts.Client()
+
+	// Catalog errors resolve the resource before preconditions and keep the
+	// same cache policy as successful catalog responses.
+	for _, path := range []string{"/opds/authors/missing", "/opds/genres"} {
+		resp, _ := request(t, client, http.MethodGet, ts.URL+path, map[string]string{"If-Match": "*", "If-None-Match": "*"})
+		if resp.StatusCode != http.StatusNotFound || resp.Header.Get("Cache-Control") != "private, no-cache" {
+			t.Errorf("GET %s = %d, Cache-Control %q", path, resp.StatusCode, resp.Header.Get("Cache-Control"))
+		}
+	}
+
+	resp, _ := request(t, client, http.MethodGet, ts.URL+"/opds/books", nil)
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Cache-Control") != "private, no-cache" {
+		t.Fatalf("GET /opds/books = %d, Cache-Control %q", resp.StatusCode, resp.Header.Get("Cache-Control"))
+	}
+	tag := resp.Header.Get("ETag")
+	if !strings.HasPrefix(tag, `W/"`) {
+		t.Fatalf("catalog ETag = %q, want a weak validator", tag)
+	}
+	strong := strings.TrimPrefix(tag, "W/")
+	for _, tc := range []struct {
+		name    string
+		headers map[string]string
+		want    int
+	}{
+		{"If-Match wildcard", map[string]string{"If-Match": "*"}, http.StatusOK},
+		{"If-Match wildcard then matching If-None-Match", map[string]string{"If-Match": "*", "If-None-Match": tag}, http.StatusNotModified},
+		{"strong If-Match cannot match weak current validator", map[string]string{"If-Match": strong}, http.StatusPreconditionFailed},
+		{"weak If-Match never satisfies strong comparison", map[string]string{"If-Match": tag}, http.StatusPreconditionFailed},
+		{"failed If-Match precedes matching If-None-Match", map[string]string{"If-Match": `"stale"`, "If-None-Match": tag}, http.StatusPreconditionFailed},
+		{"weak If-None-Match list matches", map[string]string{"If-None-Match": `"other", ` + tag}, http.StatusNotModified},
+		{"strong If-None-Match uses weak comparison", map[string]string{"If-None-Match": strong}, http.StatusNotModified},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp, body := request(t, client, http.MethodGet, ts.URL+"/opds/books", tc.headers)
+			if resp.StatusCode != tc.want {
+				t.Fatalf("status = %d, want %d; body %s", resp.StatusCode, tc.want, body)
+			}
+			if got := resp.Header.Get("Cache-Control"); got != "private, no-cache" {
+				t.Fatalf("Cache-Control = %q", got)
+			}
+			if got := resp.Header.Get("ETag"); got != tag {
+				t.Fatalf("ETag = %q, want %q", got, tag)
+			}
+			if tc.want == http.StatusNotModified && len(body) != 0 {
+				t.Fatalf("304 body = %q", body)
+			}
+			if tc.want == http.StatusPreconditionFailed && !strings.Contains(string(body), "precondition failed") {
+				t.Fatalf("412 body = %q", body)
+			}
+		})
 	}
 }
 

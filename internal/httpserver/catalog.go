@@ -84,6 +84,7 @@ func parseQuery(q library.Query, raw string, browser bool) (library.Query, error
 }
 
 func (h *handler) handleCatalog(w http.ResponseWriter, r *http.Request) {
+	h.catalogCache(w)
 	updated := h.lib.CatalogUpdated()
 	href := r.URL.Path
 	var media string
@@ -128,20 +129,19 @@ func (h *handler) handleCatalog(w http.ResponseWriter, r *http.Request) {
 		}
 		render = func() ([]byte, error) { return opds.Feed(page, updated) }
 	}
-	// Resolve the page first so If-None-Match: * cannot mask missing groups
-	// or out-of-range pages. Skip Atom serialization on a validator hit.
+	// Resolve the page before preconditions so they cannot mask missing
+	// groups or out-of-range pages. Skip Atom serialization on a 304.
 	key := fmt.Sprintf("opds-v6\n%d\n%x\n%s\n%s\n%s", h.lib.Generation(), h.lib.ClassificationDigest(), updated.Format(time.RFC3339Nano), media, href)
 	tag := fmt.Sprintf(`"%x"`, sha256.Sum256([]byte(key+"\n"+images.String())))
-	h.catalogCache(w)
-	w.Header().Set("ETag", "W/"+tag)
-	for _, line := range r.Header.Values("If-None-Match") {
-		for _, value := range strings.Split(line, ",") {
-			value = strings.TrimSpace(value)
-			if value == "*" || strings.TrimPrefix(value, "W/") == tag {
-				w.WriteHeader(http.StatusNotModified)
-				return
-			}
-		}
+	etag := "W/" + tag
+	w.Header().Set("ETag", etag)
+	if hasPrecondition(r.Header.Values("If-Match")) && !entityTagListMatches(r.Header.Values("If-Match"), etag, true) {
+		http.Error(w, "precondition failed", http.StatusPreconditionFailed)
+		return
+	}
+	if hasPrecondition(r.Header.Values("If-None-Match")) && entityTagListMatches(r.Header.Values("If-None-Match"), etag, false) {
+		w.WriteHeader(http.StatusNotModified)
+		return
 	}
 	body, err := render()
 	if err != nil {
@@ -158,4 +158,76 @@ func (h *handler) catalogCache(w http.ResponseWriter) {
 		return
 	}
 	w.Header().Set("Cache-Control", "private, no-cache")
+}
+
+func hasPrecondition(values []string) bool {
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// entityTagListMatches evaluates If-Match (strong comparison) or
+// If-None-Match (weak comparison) against current, accepting the wildcard.
+func entityTagListMatches(values []string, current string, strong bool) bool {
+	for _, line := range values {
+		for {
+			line = strings.TrimSpace(line)
+			if line == "" {
+				break
+			}
+			if line[0] == ',' {
+				line = line[1:]
+				continue
+			}
+			if line[0] == '*' {
+				return true
+			}
+			tag, rest := scanEntityTag(line)
+			if tag == "" {
+				break
+			}
+			if strong {
+				if entityTagStrongMatch(tag, current) {
+					return true
+				}
+			} else if entityTagWeakMatch(tag, current) {
+				return true
+			}
+			line = rest
+		}
+	}
+	return false
+}
+
+func scanEntityTag(s string) (tag, rest string) {
+	s = strings.TrimSpace(s)
+	start := 0
+	if strings.HasPrefix(s, "W/") {
+		start = 2
+	}
+	if len(s)-start < 2 || s[start] != '"' {
+		return "", ""
+	}
+	for i := start + 1; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c == 0x21 || c >= 0x23 && c <= 0x7e || c >= 0x80:
+		case c == '"':
+			return s[:i+1], s[i+1:]
+		default:
+			return "", ""
+		}
+	}
+	return "", ""
+}
+
+func entityTagStrongMatch(a, b string) bool {
+	return a == b && strings.HasPrefix(a, `"`)
+}
+
+func entityTagWeakMatch(a, b string) bool {
+	return strings.TrimPrefix(a, "W/") == strings.TrimPrefix(b, "W/")
 }

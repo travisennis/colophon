@@ -20,7 +20,7 @@
 </nav>
 <form role="search" action="/" method="get" autocomplete="off">
 {{if not .Detail}}
-{{if ne .Query.Shelf "books"}}<input type="hidden" name="shelf" value="{{.Query.Shelf}}">{{end}}
+{{if and (ne .Query.Shelf "books") (ne .Query.Shelf "search")}}<input type="hidden" name="shelf" value="{{.Query.Shelf}}">{{end}}
 {{with .Query.GroupID}}<input type="hidden" name="group" value="{{.}}">{{end}}
 {{with .Query.Sort}}<input type="hidden" name="sort" value="{{.}}">{{end}}
 {{if .Query.Reverse}}<input type="hidden" name="reverse" value="1">{{end}}

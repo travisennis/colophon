@@ -61,7 +61,7 @@ Store editions, source fingerprints, ordered title/person/identifier rows, serie
 
 ## Delivery
 
-Follow [OPDS 1.2](https://specs.opds.io/opds-1.2.html) and [Atom](https://www.rfc-editor.org/rfc/rfc4287). Keep navigation and acquisition feeds separate. Use Atom namespace, stable absolute urn IDs, UTC updates, feed author, correct profile and kind, self/start/up/search links and first/previous/next/last where applicable. Preserve filters and query parameters on links. Use relative same-origin links unless a configured public base URL is required by a reader. Never construct public links from unchecked headers.
+Follow [OPDS 1.2](https://specs.opds.io/opds-1.2.html) and [Atom](https://www.rfc-editor.org/rfc/rfc4287). Keep navigation and acquisition feeds separate. Use Atom namespace, stable absolute urn IDs, UTC updates, feed author, correct profile and kind, self/start/up/search links and first/previous/next/last where applicable. Preserve filters and query parameters on links. Use relative same-origin links unless a configured public base URL is required by a reader. Never construct public links from unchecked headers. Evaluate `If-Match` before `If-None-Match`: strong comparison for `If-Match` with 412 on failure, weak comparison for `If-None-Match` with 304 on GET/HEAD matches. Set cache headers consistently on catalog errors as well as successful responses.
 
 | Route | Result |
 | --- | --- |
@@ -71,7 +71,7 @@ Follow [OPDS 1.2](https://specs.opds.io/opds-1.2.html) and [Atom](https://www.rf
 | /opds/search.xml, /opds/search?q=… | OpenSearch description and paged acquisition results |
 | /books/{id}/download | Original application/epub+zip, safe UTF-8 attachment name, GET/HEAD, conditional and byte-range requests |
 | /books/{id}/cover, /books/{id}/thumbnail | Separate display and small reader images, proper media type, conditional caching |
-| /, /books/{id}, /api/books, /api/books/{id} | Browser grid, details and paged JSON. Share filters, sorting and book links. |
+| /, /books/{id}, /api/books, /api/books/{id} | Browser grid, details and paged JSON. Share filters, sorting and book links. Validate detail list context before emitting Back links. |
 | /healthz, /readyz | Liveness and ability to query a committed generation |
 
 Use standard acquisition, image and image/thumbnail relations. Include series and contributor details in human-readable summaries for clients ignoring extensions. Reject invalid page numbers and unsupported sorts with 400. Unknown IDs return 404. Unavailable files return 503. Empty results remain valid feeds. No private paths, raw diagnostics or reading notes in responses.

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	htmlpkg "html"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -212,6 +213,105 @@ func TestWebGroupNavigationAndAssets(t *testing.T) {
 		path := "/assets/" + file
 		if !bytes.Contains(body, []byte(path)) || len(webGet(t, client, ts.URL+path, mime, nil)) == 0 {
 			t.Errorf("missing asset %s", file)
+		}
+	}
+}
+
+func TestSearchFormClearingReturnsLibraryList(t *testing.T) {
+	dir := t.TempDir()
+	writeBook(t, dir, "one.epub", epubtest.Book{Title: "One", Creators: []string{"Author"}})
+	ts, _ := startServer(t, dir)
+	client := ts.Client()
+	raw := string(webGet(t, client, ts.URL+"/?shelf=search&q=One", "text/html", nil))
+	form := regexp.MustCompile(`(?s)<form[^>]*action="([^"]+)"[^>]*>(.*?)</form>`).FindStringSubmatch(raw)
+	if form == nil {
+		t.Fatal("search form missing")
+	}
+	params := url.Values{}
+	for _, match := range regexp.MustCompile(`<input type="hidden" name="([^"]+)" value="([^"]*)">`).FindAllStringSubmatch(form[2], -1) {
+		name, value := htmlpkg.UnescapeString(match[1]), htmlpkg.UnescapeString(match[2])
+		if name == "shelf" && value == "search" {
+			t.Fatal("search form keeps the required-text shelf hidden")
+		}
+		params.Set(name, value)
+	}
+	// Simulate clearing the visible search input and submitting the form.
+	params.Set("q", "")
+	resp, body := request(t, client, http.MethodGet, ts.URL+htmlpkg.UnescapeString(form[1])+"?"+params.Encode(), nil)
+	if resp.StatusCode != http.StatusOK || !bytes.Contains(body, []byte("<title>All books · Colophon</title>")) || !bytes.Contains(body, []byte("One")) {
+		t.Fatalf("cleared search = %d %s", resp.StatusCode, body)
+	}
+}
+
+func detailBack(t *testing.T, client *http.Client, target string) string {
+	t.Helper()
+	raw := string(webGet(t, client, target, "text/html", nil))
+	match := regexp.MustCompile(`<a class="back" href="([^"]+)">`).FindStringSubmatch(raw)
+	if match == nil {
+		t.Fatalf("GET %s: back link missing", target)
+	}
+	return htmlpkg.UnescapeString(match[1])
+}
+
+func TestDetailContextValidation(t *testing.T) {
+	dir := t.TempDir()
+	writeBrowseShelf(t, dir)
+	ts, _ := startServer(t, dir)
+	client := ts.Client()
+	var page webPage
+	webGet(t, client, ts.URL+"/api/books?limit=100", "application/json", &page)
+	if len(page.Books) == 0 {
+		t.Fatal("no books")
+	}
+	detail := ts.URL + "/books/" + page.Books[0].ID
+	var directory struct {
+		Groups []struct {
+			URL string
+		}
+	}
+	webGet(t, client, ts.URL+"/api/books?shelf=series&limit=100", "application/json", &directory)
+	if len(directory.Groups) != 1 {
+		t.Fatalf("series groups = %+v", directory.Groups)
+	}
+	group, err := url.Parse(directory.Groups[0].URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	valid := group.Query()
+	valid.Set("limit", "2")
+	valid.Set("page", "2")
+	valid.Set("reverse", "1")
+	validQuery := valid.Encode()
+	overflow := group.Query()
+	overflow.Set("limit", "2")
+	overflow.Set("page", "999")
+	overflow.Set("reverse", "1")
+
+	validated := map[string]string{
+		"?" + validQuery:  "/?" + validQuery,
+		"?shelf=authors":  "/?shelf=authors",
+		"?limit=2&page=2": "/?limit=2&page=2",
+	}
+	invalid := []string{
+		"?page=999",
+		"?shelf=genres",
+		"?shelf=authors&group=deadbeef",
+		"?" + overflow.Encode(),
+	}
+	for path, want := range validated {
+		if got := detailBack(t, client, detail+path); got != want {
+			t.Errorf("valid context %s back = %q, want %q", path, got, want)
+		}
+		if resp, _ := request(t, client, http.MethodGet, ts.URL+want, nil); resp.StatusCode != http.StatusOK {
+			t.Errorf("valid back target %s = %d", want, resp.StatusCode)
+		}
+	}
+	for _, path := range invalid {
+		if got := detailBack(t, client, detail+path); got != "/" {
+			t.Errorf("invalid context %s back = %q, want default /", path, got)
+		}
+		if resp, _ := request(t, client, http.MethodGet, ts.URL+"/", nil); resp.StatusCode != http.StatusOK {
+			t.Errorf("default back target = %d", resp.StatusCode)
 		}
 	}
 }

@@ -92,6 +92,7 @@ func CheckWithCSV(dir, path string) (CheckReport, error) {
 		report.Totals.Files++
 		if errors.Is(err, errPlaceholder) {
 			report.Totals.Unavailable++
+			report.Totals.Warnings++
 			report.Files = append(report.Files, Diagnostic{Name: name, Status: StatusUnavailable, Warnings: []string{err.Error()}})
 			continue
 		}

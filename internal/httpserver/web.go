@@ -37,7 +37,8 @@ func (h *handler) handleWeb(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	h.catalogCache(w)
 	api := strings.HasPrefix(r.URL.Path, "/api/")
-	q, err := parseQuery(library.Query{Shelf: library.Books, Page: 1, Limit: library.DefaultLimit}, r.URL.RawQuery, true)
+	defaultQuery := library.Query{Shelf: library.Books, Page: 1, Limit: library.DefaultLimit}
+	q, err := parseQuery(defaultQuery, r.URL.RawQuery, true)
 	if err != nil {
 		http.Error(w, "invalid catalog query", http.StatusBadRequest)
 		return
@@ -52,6 +53,13 @@ func (h *handler) handleWeb(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			http.NotFound(w, r)
 			return
+		}
+		// A detail page carries the list context for its Back link. Ignore
+		// context the library cannot list instead of emitting a broken link.
+		if q != defaultQuery {
+			if _, err := h.lib.Browse(q); err != nil {
+				q = defaultQuery
+			}
 		}
 		view = web.Detail(book, q)
 	} else {

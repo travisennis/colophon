@@ -140,6 +140,56 @@ func TestCheckDiagnosticsTextAndJSON(t *testing.T) {
 	}
 }
 
+func TestCheckUnavailableTotalsTextAndJSON(t *testing.T) {
+	isolateConfig(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "offline.epub"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(filepath.Join(dir, "offline.epub"), 1<<20); err != nil {
+		t.Fatal(err)
+	}
+	report, err := library.Check(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Totals.Unavailable == 0 {
+		t.Skip("filesystem does not report this sparse file as unavailable")
+	}
+	if report.Totals.Warnings != report.Totals.Unavailable {
+		t.Fatalf("totals = %+v", report.Totals)
+	}
+
+	var textOut bytes.Buffer
+	if err := run(context.Background(), []string{"-check", dir}, &textOut); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"offline.epub: unavailable:",
+		"1 unavailable",
+		"Checked 1 EPUB file: 0 books, 1 warning, 0 errors",
+	} {
+		if !strings.Contains(textOut.String(), want) {
+			t.Fatalf("text output missing %q:\n%s", want, textOut.String())
+		}
+	}
+
+	var jsonOut bytes.Buffer
+	if err := run(context.Background(), []string{"-check", "-json", dir}, &jsonOut); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(jsonOut.String(), dir) {
+		t.Fatalf("JSON output leaks absolute path:\n%s", jsonOut.String())
+	}
+	var wire library.CheckReport
+	if err := json.Unmarshal(jsonOut.Bytes(), &wire); err != nil {
+		t.Fatalf("parse JSON: %v\n%s", err, jsonOut.String())
+	}
+	if wire.Totals.Warnings != report.Totals.Warnings || wire.Totals.Unavailable != 1 || len(wire.Files) != 1 || len(wire.Files[0].Warnings) != 1 {
+		t.Fatalf("JSON report = %+v", wire)
+	}
+}
+
 func TestResetCacheFlagUsesExplicitScope(t *testing.T) {
 	isolateConfig(t)
 	dir := t.TempDir()

@@ -49,7 +49,14 @@ func TestPlaceholderNeverOpenedEvenDuringVerification(t *testing.T) {
 		t.Fatalf("got %d source opens, expected only the initial local book", got)
 	}
 	report, err := Check(dir)
-	if err != nil || report.Totals.Unavailable != 2 || report.Totals.Errors != 0 {
+	if err != nil || report.Totals.Unavailable != 2 || report.Totals.Warnings != 2 || report.Totals.Errors != 0 {
 		t.Fatalf("diagnostics: %+v %v", report, err)
+	}
+	warnings := 0
+	for _, file := range report.Files {
+		warnings += len(file.Warnings)
+	}
+	if warnings != report.Totals.Warnings {
+		t.Fatalf("per-file warnings = %d, totals.warnings = %d", warnings, report.Totals.Warnings)
 	}
 }
