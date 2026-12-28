@@ -890,7 +890,7 @@ func resolveHref(packageDir, href string) (string, bool) {
 	if raw == "" {
 		return "", false
 	}
-	if parsed, err := url.Parse(raw); err == nil && parsed.Scheme != "" {
+	if hasURIScheme(raw) {
 		return "", false
 	}
 	decoded, err := url.PathUnescape(raw)
@@ -908,6 +908,20 @@ func resolveHref(packageDir, href string) (string, bool) {
 		return "", false
 	}
 	return joined, true
+}
+
+// hasURIScheme rejects URI schemes and other colons in the first path
+// segment, which relative references forbid regardless of url.Parse success.
+func hasURIScheme(raw string) bool {
+	for i := 0; i < len(raw); i++ {
+		switch raw[i] {
+		case '/':
+			return false
+		case ':':
+			return true
+		}
+	}
+	return false
 }
 
 func hasProperty(properties []string, want string) bool {

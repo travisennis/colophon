@@ -26,6 +26,9 @@ var errCover = errors.New("invalid or unsupported cover")
 
 // CoverData checks the image header before any full raster allocation.
 func CoverData(r io.ReaderAt, size int64, cover Cover) ([]byte, error) {
+	if err := checkArchiveEntryLimit(r, size); err != nil {
+		return nil, errCover
+	}
 	z, err := zip.NewReader(r, size)
 	if err != nil || len(z.File) > MaxArchiveEntries {
 		return nil, errCover

@@ -32,6 +32,9 @@ const (
 // The returned warnings describe recoverable metadata problems. An error
 // means the archive could not be read as an EPUB package.
 func Read(r io.ReaderAt, size int64) (Publication, []string, error) {
+	if err := checkArchiveEntryLimit(r, size); err != nil {
+		return Publication{}, nil, err
+	}
 	zr, err := zip.NewReader(r, size)
 	if err != nil {
 		return Publication{}, nil, fmt.Errorf("not a readable ZIP archive: %w", err)
@@ -165,9 +168,11 @@ func parseContainer(data []byte) (string, []string, error) {
 	if packagePath == "" {
 		return "", nil, fmt.Errorf("%s declares no package document", containerPath)
 	}
-	if !safeRelativePath(packagePath) {
+	resolved, ok := resolveHref("", packagePath)
+	if !ok {
 		return "", nil, fmt.Errorf("unsafe package path %q", packagePath)
 	}
+	packagePath = resolved
 	var warnings []string
 	if packageCount > 1 {
 		warnings = append(warnings, "multiple renditions declared; review required")
