@@ -235,4 +235,4 @@ Copy just `dist/colophon` to the server. Make it executable and run it as a user
 
 ## Develop
 
-Run `gofmt -l .`, `go test ./...`, `go vet ./...`, `go test -race ./...` and `CGO_ENABLED=0 go build -o colophon .`. Use generated EPUB fixtures in temporary directories and pass temporary cache directories in tests; never point tests at a user library or the real user cache. Keep books, personal records and generated caches out of Git.
+Run `gofmt -l .`, `go test ./...`, `go vet ./...`, `go test -race ./...` and `CGO_ENABLED=0 go build -o colophon .`. Run `python3 scripts/live_probe.py` for a live HTTP probe that builds a temporary binary by default and checks strong catalog ETags, malformed preconditions and rescan validator changes against a temporary library; pass an executable path to probe an existing build. Use generated EPUB fixtures in temporary directories and pass temporary cache directories in tests; never point tests at a user library or the real user cache. Keep books, personal records and generated caches out of Git.
