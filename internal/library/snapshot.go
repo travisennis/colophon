@@ -690,6 +690,10 @@ func inspectCandidate(root *os.Root, name string) (candidate, []string, error) {
 }
 
 func inspectCandidateWithHook(ctx context.Context, root *os.Root, name string, onOpen func()) (candidate, []string, error) {
+	return inspectCandidateWithHooks(ctx, root, name, onOpen, nil)
+}
+
+func inspectCandidateWithHooks(ctx context.Context, root *os.Root, name string, onOpen, onCoverAttempt func()) (candidate, []string, error) {
 	lstat, err := root.Lstat(name)
 	if err != nil {
 		return candidate{}, nil, err
@@ -746,6 +750,9 @@ func inspectCandidateWithHook(ctx context.Context, root *os.Root, name string, o
 	}
 	pub.Cover = nil
 	for _, candidate := range candidates {
+		if onCoverAttempt != nil {
+			onCoverAttempt()
+		}
 		if _, err := epub.CoverData(f, size, candidate); err == nil {
 			selected := candidate
 			pub.Cover = &selected

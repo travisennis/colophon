@@ -19,6 +19,9 @@ const (
 	MaxMetadataBytes = 2 << 20
 	// MaxWarnings bounds the recoverable warnings reported for one book.
 	MaxWarnings = 100
+	// MaxCoverCandidates bounds the distinct cover candidates retained for one
+	// publication. Excess candidates are ignored and reported as a warning.
+	MaxCoverCandidates = 16
 
 	containerPath = "META-INF/container.xml"
 	packageMedia  = "application/oebps-package+xml"

@@ -18,7 +18,7 @@ import (
 
 const (
 	cacheSchemaVersion = 2
-	extractorVersion   = 4
+	extractorVersion   = 5
 )
 
 var errNoGeneration = errors.New("cache has no committed generation")

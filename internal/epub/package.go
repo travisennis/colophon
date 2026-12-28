@@ -427,6 +427,7 @@ func resolvePublication(pub *Publication, elems []rawElement, metas []rawMeta, m
 
 	// Resolve manifest paths relative to the package document.
 	manifestIndex := make(map[string]int, len(manifest))
+	manifestByPath := make(map[string]int, len(manifest))
 	for i := range manifest {
 		item := &manifest[i]
 		if item.ID != "" {
@@ -437,6 +438,11 @@ func resolvePublication(pub *Publication, elems []rawElement, metas []rawMeta, m
 		resolved, ok := resolveHref(packageDir, item.Href)
 		item.Resolved = resolved
 		item.Safe = ok
+		if ok {
+			if _, exists := manifestByPath[resolved]; !exists {
+				manifestByPath[resolved] = i
+			}
+		}
 		if !ok && item.Href != "" {
 			warnings.addf("unsafe manifest path %q", item.Href)
 		}
@@ -830,20 +836,34 @@ func resolvePublication(pub *Publication, elems []rawElement, metas []rawMeta, m
 	pub.Series = series
 
 	// Cover selection precedence: EPUB 3 cover-image, EPUB 2 cover ID,
-	// supported guide reference. Keep every safe candidate so the scanner
-	// can fall through when an earlier candidate is unusable.
+	// supported guide reference. Deduplicate by resolved path and bound the
+	// candidate list so cover resolution work stays constant for large
+	// manifests and guides.
 	var covers []Cover
+	seenCoverPaths := make(map[string]struct{}, MaxCoverCandidates)
+	truncatedCovers := false
+	addCover := func(candidate Cover) {
+		if _, exists := seenCoverPaths[candidate.Path]; exists {
+			return
+		}
+		if len(covers) >= MaxCoverCandidates {
+			truncatedCovers = true
+			return
+		}
+		seenCoverPaths[candidate.Path] = struct{}{}
+		covers = append(covers, candidate)
+	}
 	for _, item := range manifest {
 		if !hasProperty(item.Properties, "cover-image") || !item.Safe {
 			continue
 		}
-		covers = append(covers, Cover{ID: item.ID, Path: item.Resolved, Href: item.Href, MediaType: item.MediaType, Source: "epub3-cover-image"})
+		addCover(Cover{ID: item.ID, Path: item.Resolved, Href: item.Href, MediaType: item.MediaType, Source: "epub3-cover-image"})
 	}
 	if coverID != "" {
 		if i, ok := manifestIndex[coverID]; ok {
 			item := manifest[i]
 			if item.Safe {
-				covers = append(covers, Cover{ID: item.ID, Path: item.Resolved, Href: item.Href, MediaType: item.MediaType, Source: "epub2-cover-id"})
+				addCover(Cover{ID: item.ID, Path: item.Resolved, Href: item.Href, MediaType: item.MediaType, Source: "epub2-cover-id"})
 			}
 		} else {
 			warnings.addf("cover metadata references unknown manifest item %q", coverID)
@@ -862,17 +882,18 @@ func resolvePublication(pub *Publication, elems []rawElement, metas []rawMeta, m
 		}
 		mediaType := ""
 		id := ""
-		for _, item := range manifest {
-			if item.Safe && item.Resolved == resolved {
-				mediaType = item.MediaType
-				id = item.ID
-				break
-			}
+		if i, ok := manifestByPath[resolved]; ok {
+			item := manifest[i]
+			mediaType = item.MediaType
+			id = item.ID
 		}
 		if mediaType == "" {
 			mediaType = mediaTypeForPath(resolved)
 		}
-		covers = append(covers, Cover{ID: id, Path: resolved, Href: ref.Href, MediaType: mediaType, Source: "guide-cover"})
+		addCover(Cover{ID: id, Path: resolved, Href: ref.Href, MediaType: mediaType, Source: "guide-cover"})
+	}
+	if truncatedCovers {
+		warnings.addf("cover candidates truncated at %d; additional candidates omitted", MaxCoverCandidates)
 	}
 	if len(covers) > 0 {
 		first := covers[0]
