@@ -1,6 +1,10 @@
 package bookagent
 
-import "testing"
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
 
 func TestShortlistExtensionIsCaseInsensitive(t *testing.T) {
 	for _, filename := range []string{"Book.epub", "Book.EPUB", "Book.ePub", "Book.EpUb"} {
@@ -35,6 +39,85 @@ func TestShortlistRejectsInvalidNames(t *testing.T) {
 		}
 		if r.Shortlist != nil {
 			t.Fatalf("failed parse retained shortlist for %q", filename)
+		}
+	}
+}
+
+func TestReadingEventLimit(t *testing.T) {
+	formats := map[string]struct{ header, row string }{
+		"history":   {"title,author,publication_year,isbn,date_read\n", "T%d,A,,,\n"},
+		"set-aside": {"title,author,isbn,date_stopped,reason\n", "T%d,A,,,\n"},
+		"ratings":   {"title,author,rating,rated_on\n", "T%d,A,4,\n"},
+	}
+	build := func(header, row string, count int) []byte {
+		var b strings.Builder
+		b.WriteString(header)
+		for i := 0; i < count; i++ {
+			fmt.Fprintf(&b, row, i)
+		}
+		return []byte(b.String())
+	}
+	for kind, format := range formats {
+		t.Run(kind, func(t *testing.T) {
+			var records Records
+			if err := records.Parse(kind, build(format.header, format.row, maxReadingEvents)); err != nil {
+				t.Fatalf("at limit: %v", err)
+			}
+			if err := records.Parse(kind, build(format.header, format.row, maxReadingEvents+1)); err == nil {
+				t.Fatalf("accepted %d events", maxReadingEvents+1)
+			}
+		})
+	}
+}
+
+func TestEventIndexCandidatesMatchBruteForce(t *testing.T) {
+	const sharedISBN = "9780441172719"
+	aliases, err := ParseAliases([]byte(`[
+		{"evidence":"Reviewed","reviewed_on":"2026-12-24",
+		 "left":{"title":"Old Title","author":"Old Author"},
+		 "right":{"title":"New Title","author":"New Author"}}
+	]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := []Event{
+		{Work: NewIdentity([]string{"Dune"}, []string{"Frank Herbert"}, nil)},
+		{Work: NewIdentity([]string{"The Hobbit: A Novel"}, []string{"J.R.R. Tolkien"}, nil)},
+		{Work: NewIdentity([]string{"Different"}, []string{"Someone"}, []string{sharedISBN})},
+		{Work: NewIdentity([]string{"Dune"}, []string{"Brian Herbert"}, []string{sharedISBN})},
+		{Work: NewIdentity([]string{"Old Title"}, []string{"Old Author"}, nil)},
+		{Work: NewIdentity([]string{"New Title"}, []string{"New Author"}, nil)},
+		{Work: NewIdentity([]string{"Emma"}, []string{"Jane Austen"}, nil)},
+		{Work: NewIdentity([]string{"Dune"}, nil, nil)},
+		{Work: NewIdentity(nil, nil, []string{"9780306406158"})},
+	}
+	index := NewEventIndex(events)
+	works := []Identity{
+		NewIdentity([]string{"Dune"}, []string{"Frank Herbert"}, nil),
+		NewIdentity([]string{"Dune"}, []string{"Frank Herbert"}, []string{sharedISBN}),
+		NewIdentity([]string{"New Title"}, []string{"New Author"}, nil),
+		NewIdentity([]string{"Dune", "The Hobbit: A Novel"}, []string{"Frank Herbert", "Jane Austen"}, nil),
+		NewIdentity([]string{"Old Title"}, []string{"Nobody", "Old Author", "Another"}, nil),
+		NewIdentity([]string{"Unrelated", "New Title", "Another"}, []string{"New Author"}, nil),
+		Identity{},
+	}
+	for wi, work := range works {
+		candidates := index.Candidates(work, aliases)
+		found := make(map[int]bool, len(candidates))
+		for i, position := range candidates {
+			if position < 0 || position >= len(events) || (i > 0 && position <= candidates[i-1]) {
+				t.Fatalf("work %d candidates are unsorted or invalid: %v", wi, candidates)
+			}
+			found[position] = true
+			if Match(work, events[position].Work, aliases) == None {
+				t.Errorf("work %d candidate %d does not match", wi, position)
+			}
+		}
+		for ei, event := range events {
+			matched := Match(work, event.Work, aliases) != None
+			if matched != found[ei] {
+				t.Errorf("work %d event %d: brute force match=%v, indexed candidate=%v", wi, ei, matched, found[ei])
+			}
 		}
 	}
 }

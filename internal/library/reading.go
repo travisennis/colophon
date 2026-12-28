@@ -36,6 +36,9 @@ type readingSource struct {
 	stats               map[string]os.FileInfo
 	cfg                 config.Reading
 	records             *bookagent.Records
+	history             bookagent.EventIndex
+	stopped             bookagent.EventIndex
+	ratings             bookagent.EventIndex
 	accepted, candidate [32]byte
 	failed              bool
 }
@@ -101,6 +104,9 @@ func (s *readingSource) refresh(cfg config.Reading, initial bool) error {
 		}
 	}
 	s.records = records
+	s.history = bookagent.NewEventIndex(records.History)
+	s.stopped = bookagent.NewEventIndex(records.Stopped)
+	s.ratings = bookagent.NewEventIndex(records.Ratings)
 	s.projected = nil
 	s.stats = stats
 	s.accepted = digest
@@ -209,7 +215,8 @@ func (s *readingSource) project(p *Publication) *Reading {
 	r := Reading{Shortlisted: t.Shortlist[p.Filename]}
 	work := identity(p)
 	status := Unread
-	for _, event := range t.History {
+	for _, position := range s.history.Candidates(work, t.Aliases) {
+		event := t.History[position]
 		switch bookagent.Match(work, event.Work, t.Aliases) {
 		case bookagent.Confirmed:
 			status = Read
@@ -227,7 +234,8 @@ func (s *readingSource) project(p *Publication) *Reading {
 	if c.HistoryCSV != "" && c.Enabled(string(status)) {
 		r.Status = status
 	}
-	for _, event := range t.Stopped {
+	for _, position := range s.stopped.Candidates(work, t.Aliases) {
+		event := t.Stopped[position]
 		switch bookagent.Match(work, event.Work, t.Aliases) {
 		case bookagent.Confirmed:
 			r.Stopped = c.Enabled("set-aside")
@@ -235,7 +243,8 @@ func (s *readingSource) project(p *Publication) *Reading {
 			r.PossibleStop = c.Enabled("uncertain")
 		}
 	}
-	for _, event := range t.Ratings {
+	for _, position := range s.ratings.Candidates(work, t.Aliases) {
+		event := t.Ratings[position]
 		if bookagent.Match(work, event.Work, t.Aliases) == bookagent.Confirmed {
 			if r.Rating != 0 {
 				r.Rating = 0

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -26,6 +27,78 @@ type Records struct {
 }
 
 var errReading = errors.New("invalid reading data")
+
+// maxReadingEvents bounds each history, set-aside and ratings source so event
+// projection work stays bounded.
+const maxReadingEvents = 10_000
+
+// EventIndex maps normalized event identities to positions in an event slice.
+type EventIndex struct {
+	byISBN       map[string][]int
+	byTitle      map[string][]int
+	byLooseTitle map[string][]int
+	byEndpoint   map[identityKey][]int
+}
+
+// NewEventIndex builds a read-only identity index for events.
+func NewEventIndex(events []Event) EventIndex {
+	index := EventIndex{
+		byISBN:       make(map[string][]int),
+		byTitle:      make(map[string][]int),
+		byLooseTitle: make(map[string][]int),
+		byEndpoint:   make(map[identityKey][]int),
+	}
+	for position := range events {
+		work := events[position].Work
+		for key := range work.isbns {
+			index.byISBN[key] = append(index.byISBN[key], position)
+		}
+		for key := range work.titleKeys {
+			index.byTitle[key] = append(index.byTitle[key], position)
+		}
+		for key := range work.looseTitleKeys {
+			index.byLooseTitle[key] = append(index.byLooseTitle[key], position)
+		}
+		for title := range work.titleKeys {
+			for author := range work.authorKeys {
+				endpoint := identityKey{title: title, author: author}
+				index.byEndpoint[endpoint] = append(index.byEndpoint[endpoint], position)
+			}
+		}
+	}
+	return index
+}
+
+// Candidates returns sorted event positions that can match work under Match.
+// Callers still need to confirm each returned event with Match.
+func (index EventIndex) Candidates(work Identity, aliases Aliases) []int {
+	var positions []int
+	seen := make(map[int]struct{})
+	add := func(bucket []int) {
+		for _, position := range bucket {
+			if _, ok := seen[position]; ok {
+				continue
+			}
+			seen[position] = struct{}{}
+			positions = append(positions, position)
+		}
+	}
+	for key := range work.isbns {
+		add(index.byISBN[key])
+	}
+	for key := range work.titleKeys {
+		add(index.byTitle[key])
+	}
+	for key := range work.looseTitleKeys {
+		add(index.byLooseTitle[key])
+	}
+	aliases.visitNeighbors(work, func(endpoint identityKey) bool {
+		add(index.byEndpoint[endpoint])
+		return false
+	})
+	slices.Sort(positions)
+	return positions
+}
 
 func (r *Records) Parse(kind string, data []byte) error {
 	if len(data) > maxBytes || !utf8.Valid(data) {
@@ -92,6 +165,9 @@ func (r *Records) Parse(kind string, data []byte) error {
 			}
 			seen[strings.Clone(name)] = true
 			continue
+		}
+		if len(events) >= maxReadingEvents {
+			return errReading
 		}
 		title, author, id := get("title"), get("author"), get("isbn")
 		if strings.TrimSpace(title) == "" && strings.TrimSpace(id) == "" {

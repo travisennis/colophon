@@ -1,6 +1,7 @@
 package bookagent
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -118,21 +119,21 @@ func TestMatchStrengthMatrix(t *testing.T) {
 		aliases     Aliases
 		want        Strength
 	}{
-		{"zero identities", Identity{}, Identity{}, nil, None},
-		{"shared valid isbn only", NewIdentity(nil, nil, []string{editionID}), NewIdentity(nil, nil, []string{"978-0-441-17271-9"}), nil, Confirmed},
-		{"shared isbn with matching metadata", NewIdentity([]string{"Dune"}, []string{"Frank Herbert"}, []string{editionID}), NewIdentity([]string{"Dune"}, []string{"Herbert, Frank"}, []string{editionID}), nil, Confirmed},
-		{"shared isbn with missing metadata", NewIdentity([]string{"Dune"}, []string{"Frank Herbert"}, []string{editionID}), NewIdentity(nil, nil, []string{editionID}), nil, Confirmed},
-		{"shared isbn conflicting authors", NewIdentity([]string{"Dune"}, []string{"Frank Herbert"}, []string{editionID}), NewIdentity([]string{"Dune"}, []string{"Brian Herbert"}, []string{editionID}), nil, Possible},
-		{"shared isbn conflicting titles", NewIdentity([]string{"Dune"}, []string{"Frank Herbert"}, []string{editionID}), NewIdentity([]string{"Dune Messiah"}, []string{"Frank Herbert"}, []string{editionID}), nil, Possible},
-		{"shared isbn loose title variant", NewIdentity([]string{"Dune"}, []string{"Frank Herbert"}, []string{editionID}), NewIdentity([]string{"Dune (Illustrated)"}, []string{"Frank Herbert"}, []string{editionID}), nil, Confirmed},
-		{"invalid isbn ignored", NewIdentity(nil, nil, []string{"9780306406158"}), NewIdentity(nil, nil, []string{"9780306406158"}), nil, None},
-		{"exact title and author", NewIdentity([]string{"Dune"}, []string{"Frank Herbert"}, nil), NewIdentity([]string{"DUNE"}, []string{"Herbert, Frank"}, nil), nil, Confirmed},
-		{"loose title variant and author", NewIdentity([]string{"The Hobbit: A Novel"}, []string{"J.R.R. Tolkien"}, nil), NewIdentity([]string{"Hobbit (Illustrated)"}, []string{"Tolkien, J.R.R."}, nil), nil, Confirmed},
-		{"exact title only", NewIdentity([]string{"Dune"}, nil, nil), NewIdentity([]string{"Dune"}, nil, nil), nil, Possible},
-		{"loose title only", NewIdentity([]string{"The Hobbit"}, nil, nil), NewIdentity([]string{"Hobbit (Illustrated)"}, nil, nil), nil, Possible},
-		{"same title different authors", NewIdentity([]string{"Dune"}, []string{"Frank Herbert"}, nil), NewIdentity([]string{"Dune"}, []string{"Brian Herbert"}, nil), nil, Possible},
-		{"author only", NewIdentity(nil, []string{"Frank Herbert"}, nil), NewIdentity(nil, []string{"Herbert, Frank"}, nil), nil, None},
-		{"no evidence", NewIdentity([]string{"Dune"}, []string{"Frank Herbert"}, nil), NewIdentity([]string{"Emma"}, []string{"Jane Austen"}, nil), nil, None},
+		{"zero identities", Identity{}, Identity{}, Aliases{}, None},
+		{"shared valid isbn only", NewIdentity(nil, nil, []string{editionID}), NewIdentity(nil, nil, []string{"978-0-441-17271-9"}), Aliases{}, Confirmed},
+		{"shared isbn with matching metadata", NewIdentity([]string{"Dune"}, []string{"Frank Herbert"}, []string{editionID}), NewIdentity([]string{"Dune"}, []string{"Herbert, Frank"}, []string{editionID}), Aliases{}, Confirmed},
+		{"shared isbn with missing metadata", NewIdentity([]string{"Dune"}, []string{"Frank Herbert"}, []string{editionID}), NewIdentity(nil, nil, []string{editionID}), Aliases{}, Confirmed},
+		{"shared isbn conflicting authors", NewIdentity([]string{"Dune"}, []string{"Frank Herbert"}, []string{editionID}), NewIdentity([]string{"Dune"}, []string{"Brian Herbert"}, []string{editionID}), Aliases{}, Possible},
+		{"shared isbn conflicting titles", NewIdentity([]string{"Dune"}, []string{"Frank Herbert"}, []string{editionID}), NewIdentity([]string{"Dune Messiah"}, []string{"Frank Herbert"}, []string{editionID}), Aliases{}, Possible},
+		{"shared isbn loose title variant", NewIdentity([]string{"Dune"}, []string{"Frank Herbert"}, []string{editionID}), NewIdentity([]string{"Dune (Illustrated)"}, []string{"Frank Herbert"}, []string{editionID}), Aliases{}, Confirmed},
+		{"invalid isbn ignored", NewIdentity(nil, nil, []string{"9780306406158"}), NewIdentity(nil, nil, []string{"9780306406158"}), Aliases{}, None},
+		{"exact title and author", NewIdentity([]string{"Dune"}, []string{"Frank Herbert"}, nil), NewIdentity([]string{"DUNE"}, []string{"Herbert, Frank"}, nil), Aliases{}, Confirmed},
+		{"loose title variant and author", NewIdentity([]string{"The Hobbit: A Novel"}, []string{"J.R.R. Tolkien"}, nil), NewIdentity([]string{"Hobbit (Illustrated)"}, []string{"Tolkien, J.R.R."}, nil), Aliases{}, Confirmed},
+		{"exact title only", NewIdentity([]string{"Dune"}, nil, nil), NewIdentity([]string{"Dune"}, nil, nil), Aliases{}, Possible},
+		{"loose title only", NewIdentity([]string{"The Hobbit"}, nil, nil), NewIdentity([]string{"Hobbit (Illustrated)"}, nil, nil), Aliases{}, Possible},
+		{"same title different authors", NewIdentity([]string{"Dune"}, []string{"Frank Herbert"}, nil), NewIdentity([]string{"Dune"}, []string{"Brian Herbert"}, nil), Aliases{}, Possible},
+		{"author only", NewIdentity(nil, []string{"Frank Herbert"}, nil), NewIdentity(nil, []string{"Herbert, Frank"}, nil), Aliases{}, None},
+		{"no evidence", NewIdentity([]string{"Dune"}, []string{"Frank Herbert"}, nil), NewIdentity([]string{"Emma"}, []string{"Jane Austen"}, nil), Aliases{}, None},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := Match(tc.left, tc.right, tc.aliases); got != tc.want {
@@ -164,8 +165,8 @@ func TestMatchReviewedAliases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(aliases) != 3 {
-		t.Fatalf("parsed %d aliases, want 3 unique pairs", len(aliases))
+	if aliases.count != 3 {
+		t.Fatalf("parsed %d aliases, want 3 unique pairs", aliases.count)
 	}
 	hobbit := NewIdentity([]string{"The Hobbit: A Novel"}, []string{"J.R.R. Tolkien"}, nil)
 	backAgain := NewIdentity([]string{"There and Back Again"}, []string{"Tolkien, J.R.R."}, nil)
@@ -203,25 +204,71 @@ func TestReviewedAliasDoesNotOverrideISBNConflict(t *testing.T) {
 	}
 }
 
-func TestAliasesZeroAndNilAreUsable(t *testing.T) {
+func TestReviewedAliasIndexUsesAllEndpointKeys(t *testing.T) {
+	aliases, err := ParseAliases([]byte(`[
+		{"evidence":"Reviewed","reviewed_on":"2026-12-24",
+		 "left":{"title":"Old","author":"Old Author"},
+		 "right":{"title":"New","author":"New Author"}}
+	]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	moreTitles := NewIdentity([]string{"Unrelated", "Old", "Another"}, []string{"Old Author", "Other"}, nil)
+	moreAuthors := NewIdentity([]string{"New"}, []string{"Nobody", "New Author", "Someone"}, nil)
+	if Match(moreTitles, moreAuthors, aliases) != Confirmed || Match(moreAuthors, moreTitles, aliases) != Confirmed {
+		t.Fatal("alias index did not match through every title and author key")
+	}
+	wrongAuthor := NewIdentity([]string{"Old"}, []string{"Wrong Author"}, nil)
+	if got := Match(wrongAuthor, moreAuthors, aliases); got != None {
+		t.Fatalf("wrong endpoint combination matched: %q", got)
+	}
+}
+
+func TestParseAliasesRejectsOversizedList(t *testing.T) {
+	build := func(count int) []byte {
+		var b strings.Builder
+		b.WriteByte('[')
+		for i := 0; i < count; i++ {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			fmt.Fprintf(&b, `{"evidence":"Reviewed","reviewed_on":"2026-12-24","left":{"title":"Left %d","author":"Author"},"right":{"title":"Right %d","author":"Author"}}`, i, i)
+		}
+		b.WriteByte(']')
+		return []byte(b.String())
+	}
+	aliases, err := ParseAliases(build(maxAliases))
+	if err != nil || aliases.count != maxAliases {
+		t.Fatalf("at limit: count=%d err=%v", aliases.count, err)
+	}
+	aliases, err = ParseAliases(build(maxAliases + 1))
+	if err == nil || aliases.count != 0 || aliases.neighbors != nil {
+		t.Fatalf("over limit: count=%d err=%v", aliases.count, err)
+	}
+	var records Records
+	if err := records.Parse("aliases", build(maxAliases+1)); err != errReading {
+		t.Fatalf("Records.Parse error = %v, want invalid reading data", err)
+	}
+}
+
+func TestAliasesZeroValueIsUsable(t *testing.T) {
 	left := NewIdentity([]string{"Dune"}, []string{"Frank Herbert"}, nil)
 	right := NewIdentity([]string{"Dune"}, []string{"Frank Herbert"}, nil)
-	for _, aliases := range []Aliases{nil, {}} {
-		if got := Match(left, right, aliases); got != Confirmed {
-			t.Fatalf("Match with empty aliases = %q, want %q", got, Confirmed)
-		}
-		if len(aliases) != 0 {
-			t.Fatal("empty aliases have entries")
-		}
+	aliases := Aliases{}
+	if got := Match(left, right, aliases); got != Confirmed {
+		t.Fatalf("Match with empty aliases = %q, want %q", got, Confirmed)
 	}
-	if got := Match(Identity{}, Identity{}, nil); got != None {
+	if aliases.count != 0 {
+		t.Fatal("empty aliases have entries")
+	}
+	if got := Match(Identity{}, Identity{}, aliases); got != None {
 		t.Fatalf("zero identities = %q, want %q", got, None)
 	}
 }
 
 func TestParseAliasesValidation(t *testing.T) {
 	aliases, err := ParseAliases([]byte(`[]`))
-	if err != nil || aliases == nil || len(aliases) != 0 {
+	if err != nil || aliases.count != 0 || aliases.neighbors == nil {
 		t.Fatalf("empty alias list: aliases=%v err=%v", aliases, err)
 	}
 
@@ -261,14 +308,14 @@ func TestParseAliasesValidation(t *testing.T) {
 		if err == nil {
 			t.Errorf("accepted malformed aliases %q", bad)
 		}
-		if aliases != nil {
+		if aliases.count != 0 || aliases.neighbors != nil {
 			t.Errorf("returned partial aliases for %q", bad)
 		}
 	}
 
 	// Extra object fields are ignored, as in the reviewed source format.
-	if aliases, err := ParseAliases([]byte(`[{"note":"extra","evidence":"Reviewed","reviewed_on":"2026-12-24",` + validEndpoint + `,"id":7}]`)); err != nil || len(aliases) != 1 {
-		t.Fatalf("valid alias with extra fields: aliases=%d err=%v", len(aliases), err)
+	if aliases, err := ParseAliases([]byte(`[{"note":"extra","evidence":"Reviewed","reviewed_on":"2026-12-24",` + validEndpoint + `,"id":7}]`)); err != nil || aliases.count != 1 {
+		t.Fatalf("valid alias with extra fields: aliases=%d err=%v", aliases.count, err)
 	}
 }
 
@@ -277,7 +324,7 @@ func TestParseAliasesRejectsWrongEndpointShape(t *testing.T) {
 		strings.Replace(`[{"evidence":"x","reviewed_on":"2026-12-24","left":{"title":"Alpha","author":"Author A"},"right":{"title":"Beta","author":"Author B"}}]`, `"left":`, `"left":"Alpha",`, 1),
 		strings.Replace(`[{"evidence":"x","reviewed_on":"2026-12-24","left":{"title":"Alpha","author":"Author A"},"right":{"title":"Beta","author":"Author B"}}]`, `"right":{"title":"Beta","author":"Author B"}`, `"right":[]`, 1),
 	} {
-		if aliases, err := ParseAliases([]byte(bad)); err == nil || aliases != nil {
+		if aliases, err := ParseAliases([]byte(bad)); err == nil || aliases.count != 0 {
 			t.Fatalf("accepted wrong endpoint shape %q", bad)
 		}
 	}

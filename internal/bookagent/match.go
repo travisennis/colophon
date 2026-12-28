@@ -31,14 +31,18 @@ type identityKey struct {
 	author string
 }
 
-type aliasPair struct {
-	left  identityKey
-	right identityKey
+// Aliases holds reviewed, symmetric work identity pairs. Its zero value is
+// valid and matches nothing.
+type Aliases struct {
+	neighbors map[identityKey]map[identityKey]struct{}
+	byTitle   map[string]map[string]struct{}
+	byAuthor  map[string]map[string]struct{}
+	count     int
 }
 
-// Aliases holds reviewed, symmetric work identity pairs. Its zero value and nil
-// are valid and match nothing.
-type Aliases map[aliasPair]struct{}
+// maxAliases bounds reviewed alias pairs parsed from one source so matching
+// work stays bounded.
+const maxAliases = 10_000
 
 // Identity holds the normalized keys used for matching one record.
 type Identity struct {
@@ -106,56 +110,66 @@ func Match(left, right Identity, aliases Aliases) Strength {
 // ParseAliases validates optional reviewed identity aliases. Each alias needs
 // evidence, an ISO date and two distinct normalized title-and-author endpoints.
 func ParseAliases(data []byte) (Aliases, error) {
+	if len(data) > maxBytes {
+		return Aliases{}, errors.New("identity aliases exceed size limit")
+	}
 	if !utf8.Valid(data) {
-		return nil, errors.New("identity aliases must be UTF-8")
+		return Aliases{}, errors.New("identity aliases must be UTF-8")
 	}
 	var raw any
 	if err := json.Unmarshal(data, &raw); err != nil {
-		return nil, errors.New("identity aliases must be valid JSON")
+		return Aliases{}, errors.New("identity aliases must be valid JSON")
 	}
 	list, ok := raw.([]any)
 	if !ok {
-		return nil, errors.New("identity aliases must be a list")
+		return Aliases{}, errors.New("identity aliases must be a list")
 	}
-	aliases := make(Aliases)
+	if len(list) > maxAliases {
+		return Aliases{}, errors.New("too many identity aliases")
+	}
+	aliases := Aliases{
+		neighbors: make(map[identityKey]map[identityKey]struct{}),
+		byTitle:   make(map[string]map[string]struct{}),
+		byAuthor:  make(map[string]map[string]struct{}),
+	}
 	for _, item := range list {
 		alias, ok := item.(map[string]any)
 		if !ok {
-			return nil, errors.New("each identity alias must be an object")
+			return Aliases{}, errors.New("each identity alias must be an object")
 		}
 		evidence, evidenceOK := alias["evidence"].(string)
 		reviewedOn, reviewedOnOK := alias["reviewed_on"].(string)
 		if !evidenceOK || !reviewedOnOK || trimSpace(evidence) == "" || trimSpace(reviewedOn) == "" {
-			return nil, errors.New("identity aliases require evidence and reviewed_on")
+			return Aliases{}, errors.New("identity aliases require evidence and reviewed_on")
 		}
 		if !validISODate(reviewedOn) {
-			return nil, errors.New("identity aliases require an ISO reviewed_on date")
+			return Aliases{}, errors.New("identity aliases require an ISO reviewed_on date")
 		}
 		var endpoints [2]identityKey
 		for i, side := range []string{"left", "right"} {
 			value, present := alias[side]
 			if !present {
-				return nil, errors.New("alias endpoints must be objects")
+				return Aliases{}, errors.New("alias endpoints must be objects")
 			}
 			endpoint, ok := value.(map[string]any)
 			if !ok {
-				return nil, errors.New("alias endpoints must be objects")
+				return Aliases{}, errors.New("alias endpoints must be objects")
 			}
 			title, titleOK := endpoint["title"].(string)
 			author, authorOK := endpoint["author"].(string)
 			if !titleOK || !authorOK || trimSpace(title) == "" || trimSpace(author) == "" {
-				return nil, errors.New("alias endpoints require title and author")
+				return Aliases{}, errors.New("alias endpoints require title and author")
 			}
 			key := identityKey{title: titleKey(title), author: authorKey(author)}
 			if key.title == "" || key.author == "" {
-				return nil, errors.New("alias endpoints require meaningful title and author")
+				return Aliases{}, errors.New("alias endpoints require meaningful title and author")
 			}
 			endpoints[i] = key
 		}
 		if endpoints[0] == endpoints[1] {
-			return nil, errors.New("identity alias already matches normalized identity")
+			return Aliases{}, errors.New("identity alias already matches normalized identity")
 		}
-		aliases[makeAliasPair(endpoints[0], endpoints[1])] = struct{}{}
+		aliases.add(endpoints[0], endpoints[1])
 	}
 	return aliases, nil
 }
@@ -172,16 +186,108 @@ func intersects(left, right map[string]struct{}) bool {
 	return false
 }
 
-// Iterate only reviewed pairs. Materializing the Cartesian product of
-// titles and creators would give an unusually large OPF quadratic memory use.
+// Probe the normalized endpoint index without materializing the Cartesian
+// product of titles and creators, which could be unusually large for one OPF.
 func matchesAlias(left, right Identity, aliases Aliases) bool {
-	if len(aliases) == 0 {
+	if aliases.count == 0 {
 		return false
 	}
-	for pair := range aliases {
-		if (right.includes(pair.right) && left.includes(pair.left)) ||
-			(right.includes(pair.left) && left.includes(pair.right)) {
-			return true
+	return aliases.visitNeighbors(left, right.includes)
+}
+
+func (a *Aliases) add(left, right identityKey) {
+	neighbors := a.neighbors[left]
+	if neighbors == nil {
+		neighbors = make(map[identityKey]struct{})
+		a.neighbors[left] = neighbors
+	}
+	if _, exists := neighbors[right]; exists {
+		return
+	}
+	neighbors[right] = struct{}{}
+	reverse := a.neighbors[right]
+	if reverse == nil {
+		reverse = make(map[identityKey]struct{})
+		a.neighbors[right] = reverse
+	}
+	reverse[left] = struct{}{}
+	a.registerEndpoint(left)
+	a.registerEndpoint(right)
+	a.count++
+}
+
+func (a *Aliases) registerEndpoint(key identityKey) {
+	authors := a.byTitle[key.title]
+	if authors == nil {
+		authors = make(map[string]struct{})
+		a.byTitle[key.title] = authors
+	}
+	authors[key.author] = struct{}{}
+	titles := a.byAuthor[key.author]
+	if titles == nil {
+		titles = make(map[string]struct{})
+		a.byAuthor[key.author] = titles
+	}
+	titles[key.title] = struct{}{}
+}
+
+func (a Aliases) visitNeighbors(identity Identity, visit func(identityKey) bool) bool {
+	if a.count == 0 {
+		return false
+	}
+	return a.visitIncluded(identity, func(endpoint identityKey) bool {
+		for neighbor := range a.neighbors[endpoint] {
+			if visit(neighbor) {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func (a Aliases) visitIncluded(identity Identity, visit func(identityKey) bool) bool {
+	if len(identity.titleKeys) == 0 || len(identity.authorKeys) == 0 {
+		return false
+	}
+	if len(identity.titleKeys) <= len(identity.authorKeys) {
+		for title := range identity.titleKeys {
+			authors := a.byTitle[title]
+			if len(authors) == 0 {
+				continue
+			}
+			if len(authors) <= len(identity.authorKeys) {
+				for author := range authors {
+					if _, ok := identity.authorKeys[author]; ok && visit(identityKey{title: title, author: author}) {
+						return true
+					}
+				}
+				continue
+			}
+			for author := range identity.authorKeys {
+				if _, ok := authors[author]; ok && visit(identityKey{title: title, author: author}) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	for author := range identity.authorKeys {
+		titles := a.byAuthor[author]
+		if len(titles) == 0 {
+			continue
+		}
+		if len(titles) <= len(identity.titleKeys) {
+			for title := range titles {
+				if _, ok := identity.titleKeys[title]; ok && visit(identityKey{title: title, author: author}) {
+					return true
+				}
+			}
+			continue
+		}
+		for title := range identity.titleKeys {
+			if _, ok := titles[title]; ok && visit(identityKey{title: title, author: author}) {
+				return true
+			}
 		}
 	}
 	return false
@@ -191,20 +297,6 @@ func (i Identity) includes(k identityKey) bool {
 	_, t := i.titleKeys[k.title]
 	_, a := i.authorKeys[k.author]
 	return t && a
-}
-
-func makeAliasPair(left, right identityKey) aliasPair {
-	if lessIdentityKey(right, left) {
-		left, right = right, left
-	}
-	return aliasPair{left: left, right: right}
-}
-
-func lessIdentityKey(left, right identityKey) bool {
-	if left.title != right.title {
-		return left.title < right.title
-	}
-	return left.author < right.author
 }
 
 func titleKey(value string) string {
