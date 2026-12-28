@@ -42,16 +42,60 @@ func (v *Live) Verify() {
 
 type scanMode struct{ background, confirmEmpty, verify bool }
 
-// Run owns the root and cache lock until cancellation. Only this goroutine
-// writes the cache. A delayed tick after system sleep triggers a single scan.
+// Prepared owns validated root and cache resources acquired before startup.
+// RunPrepared takes ownership; Close releases an unused preparation.
+type Prepared struct {
+	owner *Library
+	prev  *cachedGeneration
+}
+
+// Prepare validates and opens the library root and private cache without
+// scanning. It lets callers finish startup preparation before publishing URLs.
+func Prepare(dir string, opts ...Option) (*Prepared, error) {
+	owner, prev, err := prepare(dir, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return &Prepared{owner: owner, prev: prev}, nil
+}
+
+// Close releases resources from Prepare that were not passed to RunPrepared.
+func (p *Prepared) Close() error {
+	if p == nil || p.owner == nil {
+		return nil
+	}
+	owner := p.owner
+	p.owner = nil
+	p.prev = nil
+	return owner.Close()
+}
+
+// Run prepares the library and owns the root and cache lock until cancellation.
+// Only this goroutine writes the cache. A delayed tick after system sleep
+// triggers a single scan.
 func (v *Live) Run(ctx context.Context, dir string, interval time.Duration, out io.Writer, opts ...Option) error {
 	if interval <= 0 {
 		return errors.New("rescan interval must be positive")
 	}
-	owner, prev, err := prepare(dir, opts...)
+	prepared, err := Prepare(dir, opts...)
 	if err != nil {
 		return err
 	}
+	return v.RunPrepared(ctx, prepared, interval, out)
+}
+
+// RunPrepared owns the resources from Prepare until cancellation. Only this
+// goroutine writes the cache. A delayed tick after system sleep triggers a
+// single scan.
+func (v *Live) RunPrepared(ctx context.Context, prepared *Prepared, interval time.Duration, out io.Writer) error {
+	if interval <= 0 {
+		return errors.New("rescan interval must be positive")
+	}
+	if prepared == nil || prepared.owner == nil {
+		return errors.New("prepared library is required")
+	}
+	owner, prev := prepared.owner, prepared.prev
+	prepared.owner, prepared.prev = nil, nil
 	defer owner.Close()
 	defer v.current.Store(nil)
 	snapshot := func() *Library {

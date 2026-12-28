@@ -46,6 +46,14 @@ func Open(dir string, opts ...Option) (*Library, error) {
 }
 
 func prepare(dir string, opts ...Option) (*Library, *cachedGeneration, error) {
+	l, prev, err := prepareLibrary(dir, opts...)
+	if err != nil {
+		return nil, nil, sanitizePathError(err)
+	}
+	return l, prev, nil
+}
+
+func prepareLibrary(dir string, opts ...Option) (*Library, *cachedGeneration, error) {
 	cfg := defaultOpenConfig()
 	for _, opt := range opts {
 		if opt != nil {

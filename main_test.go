@@ -448,6 +448,170 @@ func TestDefaultConfigLookup(t *testing.T) {
 	}
 }
 
+func TestExplicitEmptyConfigDisablesDefault(t *testing.T) {
+	home, books := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	configDir := filepath.Join(home, ".config", "colophon")
+	if err := os.MkdirAll(configDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	book, err := epubtest.Build(epubtest.Book{Title: "Configured Book"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(books, "a.epub"), book, 0600); err != nil {
+		t.Fatal(err)
+	}
+	const csvHeader = "filename,kind,genre,form,word_count,length_class,pages_est,pages_print,first_publish_year,series,series_index,ol_work_key,source\n"
+	if err := os.WriteFile(filepath.Join(configDir, "data.csv"), []byte(csvHeader+"a.epub,fiction,,,,,,,,,,,\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(configDir, "colophon.json"), []byte(`{"libraryCSV":"data.csv"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	check := func(args ...string) string {
+		t.Helper()
+		all := append(append([]string{}, args...), "-check", "-json", books)
+		var out bytes.Buffer
+		if err := run(t.Context(), all, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	if got := check(); !strings.Contains(got, `"matched": 1`) {
+		t.Fatalf("default config was not loaded when -config was omitted: %s", got)
+	}
+	for _, args := range [][]string{{"-config", ""}, {"-config="}} {
+		if got := check(args...); strings.Contains(got, "classifications") {
+			t.Fatalf("explicit empty config %v loaded the default config: %s", args, got)
+		}
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	out := &safeBuffer{}
+	done := make(chan error, 1)
+	go func() {
+		done <- run(ctx, []string{"-config", "", "-listen", "127.0.0.1:0", "-cache-dir", filepath.Join(t.TempDir(), "cache"), books}, out)
+	}()
+	catalogURL := waitForLine(t, out, "Catalog: ", 5*time.Second)
+	waitForLine(t, out, "scan complete: ", 5*time.Second)
+	resp, err := http.Get(catalogURL + "/genres")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("/opds/genres with explicit empty config = %d, want 404", resp.StatusCode)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStartupFailuresPrintNoURLsAndHidePaths(t *testing.T) {
+	t.Run("missing library root", func(t *testing.T) {
+		isolateConfig(t)
+		parent := t.TempDir()
+		missing := filepath.Join(parent, "missing-library")
+		var out bytes.Buffer
+		err := run(t.Context(), []string{"-listen", "127.0.0.1:0", "-cache-dir", filepath.Join(t.TempDir(), "cache"), missing}, &out)
+		if err == nil {
+			t.Fatal("run succeeded with a missing library root")
+		}
+		if out.Len() != 0 {
+			t.Fatalf("startup failure printed output: %q", out.String())
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("missing root error = %v, want os.ErrNotExist", err)
+		}
+		for _, leak := range []string{parent, missing} {
+			if strings.Contains(err.Error(), leak) {
+				t.Fatalf("startup error leaked library path %q: %v", leak, err)
+			}
+		}
+
+		var checkOut bytes.Buffer
+		checkErr := run(t.Context(), []string{"-check", missing}, &checkOut)
+		if checkErr == nil {
+			t.Fatal("-check succeeded with a missing library root")
+		}
+		if strings.Contains(checkErr.Error(), parent) {
+			t.Fatalf("-check error leaked library path %q: %v", parent, checkErr)
+		}
+	})
+
+	t.Run("invalid cache path", func(t *testing.T) {
+		isolateConfig(t)
+		books := t.TempDir()
+		cacheParent := t.TempDir()
+		cacheFile := filepath.Join(cacheParent, "not-a-directory")
+		if err := os.WriteFile(cacheFile, []byte("not a directory"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		err := run(t.Context(), []string{"-listen", "127.0.0.1:0", "-cache-dir", cacheFile, books}, &out)
+		if err == nil {
+			t.Fatal("run succeeded with a cache path that is a file")
+		}
+		if out.Len() != 0 {
+			t.Fatalf("startup failure printed output: %q", out.String())
+		}
+		if err.Error() != "cache base is not a directory" {
+			t.Fatalf("cache error = %v", err)
+		}
+		for _, leak := range []string{books, cacheParent, cacheFile} {
+			if strings.Contains(err.Error(), leak) {
+				t.Fatalf("startup error leaked path %q: %v", leak, err)
+			}
+		}
+	})
+
+	t.Run("cache inside library", func(t *testing.T) {
+		isolateConfig(t)
+		books := t.TempDir()
+		nested := filepath.Join(books, "cache")
+		var out bytes.Buffer
+		err := run(t.Context(), []string{"-listen", "127.0.0.1:0", "-cache-dir", nested, books}, &out)
+		if !errors.Is(err, library.ErrCacheInsideLibrary) {
+			t.Fatalf("nested cache error = %v, want ErrCacheInsideLibrary", err)
+		}
+		if out.Len() != 0 {
+			t.Fatalf("startup failure printed output: %q", out.String())
+		}
+		if strings.Contains(err.Error(), books) {
+			t.Fatalf("startup error leaked library path %q: %v", books, err)
+		}
+		if _, statErr := os.Stat(nested); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("rejected cache path was created: %v", statErr)
+		}
+	})
+
+	t.Run("listen failure after preparation", func(t *testing.T) {
+		isolateConfig(t)
+		books := t.TempDir()
+		cacheBase := filepath.Join(t.TempDir(), "cache")
+		var out bytes.Buffer
+		err := run(t.Context(), []string{"-listen", "invalid", "-cache-dir", cacheBase, books}, &out)
+		if err == nil {
+			t.Fatal("run succeeded with an invalid listen address")
+		}
+		if out.Len() != 0 {
+			t.Fatalf("startup failure printed output: %q", out.String())
+		}
+		lib, openErr := library.Open(books, library.WithCacheDir(cacheBase))
+		if openErr != nil {
+			t.Fatalf("prepared cache remained locked after listen failure: %v", openErr)
+		}
+		if err := lib.Close(); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
 func TestDefaultConfigCreatedWhileRunning(t *testing.T) {
 	home, books, cache := t.TempDir(), t.TempDir(), t.TempDir()
 	t.Setenv("HOME", home)

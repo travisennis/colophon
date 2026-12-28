@@ -37,7 +37,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("colophon", flag.ContinueOnError)
 	flags.SetOutput(out)
 	showVersion := flags.Bool("version", false, "print version and commit and exit")
-	configFile := flags.String("config", "", "optional JSON configuration file (default: ~/.config/colophon/colophon.json or $XDG_CONFIG_HOME/colophon/colophon.json when present)")
+	configFile := flags.String("config", "", "optional JSON configuration file (empty disables; default: ~/.config/colophon/colophon.json or $XDG_CONFIG_HOME/colophon/colophon.json when present)")
 	addr := flags.String("listen", "127.0.0.1:8766", "HTTP listen address")
 	cacheDir := flags.String("cache-dir", "", "base directory for private per-root caches (default: OS user cache)")
 	interval := flags.Duration("rescan-interval", time.Minute, "time between library scans")
@@ -57,7 +57,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return errors.New("expected one library directory (see -help)")
 	}
 	dir := flags.Arg(0)
-	explicitConfig := *configFile != ""
+	explicit := map[string]bool{}
+	flags.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
+	explicitConfig := explicit["config"]
 	configPath := *configFile
 	if !explicitConfig {
 		configPath = config.DefaultPath()
@@ -71,8 +73,6 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	explicit := map[string]bool{}
-	flags.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
 	if !explicit["listen"] && cfg.Listen != "" {
 		*addr = cfg.Listen
 	}
@@ -123,8 +123,13 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if *verify {
 		live.Verify()
 	}
+	prepared, err := library.Prepare(dir, library.WithCacheDir(*cacheDir), library.WithConfigFile(configPath))
+	if err != nil {
+		return err
+	}
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
+		_ = prepared.Close()
 		return err
 	}
 	srv := &http.Server{
@@ -142,7 +147,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	defer stop()
 	indexed := make(chan error, 1)
 	go func() {
-		indexed <- live.Run(indexCtx, dir, *interval, out, library.WithCacheDir(*cacheDir), library.WithConfigFile(configPath))
+		indexed <- live.RunPrepared(indexCtx, prepared, *interval, out)
 	}()
 	recheck := make(chan os.Signal, 1)
 	signal.Notify(recheck, syscall.SIGHUP)

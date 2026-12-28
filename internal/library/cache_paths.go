@@ -87,11 +87,11 @@ func resolveCachePaths(rootDir, cacheBase string) (cachePaths, error) {
 	}
 	root, err := resolveExistingPath(rootDir)
 	if err != nil {
-		return cachePaths{}, err
+		return cachePaths{}, sanitizePathError(err)
 	}
 	info, err := os.Stat(root)
 	if err != nil {
-		return cachePaths{}, err
+		return cachePaths{}, sanitizePathError(err)
 	}
 	if !info.IsDir() {
 		return cachePaths{}, fmt.Errorf("%s is not a directory", filepath.Base(root))
@@ -105,12 +105,12 @@ func resolveCachePaths(rootDir, cacheBase string) (cachePaths, error) {
 		}
 		base, err = resolvePath(filepath.Join(userCache, defaultCacheDirName))
 		if err != nil {
-			return cachePaths{}, err
+			return cachePaths{}, sanitizePathError(err)
 		}
 	} else {
 		base, err = resolvePath(cacheBase)
 		if err != nil {
-			return cachePaths{}, err
+			return cachePaths{}, sanitizePathError(err)
 		}
 	}
 	if pathInside(base, root) {
@@ -121,6 +121,16 @@ func resolveCachePaths(rootDir, cacheBase string) (cachePaths, error) {
 		return cachePaths{}, fmt.Errorf("%w: choose -cache-dir outside the library", ErrCacheInsideLibrary)
 	}
 	return cachePaths{root: root, base: base, dir: dir}, nil
+}
+
+// sanitizePathError removes filesystem locations from *os.PathError values
+// while preserving the underlying error for errors.Is checks.
+func sanitizePathError(err error) error {
+	var pathErr *os.PathError
+	if errors.As(err, &pathErr) {
+		return pathErr.Err
+	}
+	return err
 }
 
 func rootKey(root string) string {

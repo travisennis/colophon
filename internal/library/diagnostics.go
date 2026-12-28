@@ -72,7 +72,7 @@ func CheckWithCSV(dir, path string) (CheckReport, error) {
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return CheckReport{}, err
+		return CheckReport{}, sanitizePathError(err)
 	}
 	defer root.Close()
 
