@@ -38,6 +38,25 @@ func TestInvalidTableNeverReturnsPartialData(t *testing.T) {
 	}
 }
 
+func TestSeriesIndexDecimalOnly(t *testing.T) {
+	for _, index := range []string{"0", "1", "2.5", "-1.25", "+3.5", ".5", "5."} {
+		data := header + "\n" + strings.Replace(row, ",2.5,", ","+index+",", 1) + "\n"
+		table, err := Parse([]byte(data))
+		if err != nil {
+			t.Fatalf("rejected decimal series_index %q: %v", index, err)
+		}
+		if got := table.Rows["A, B.epub"].SeriesIndex; got != index {
+			t.Fatalf("series_index = %q, want %q", got, index)
+		}
+	}
+	for _, index := range []string{"0x1p2", "0X1P2", "0x1.8p1", "1_0", "1_0.5", "1e2", "NaN", "Inf", ".", "1.2.3"} {
+		data := header + "\n" + strings.Replace(row, ",2.5,", ","+index+",", 1) + "\n"
+		if table, err := Parse([]byte(data)); err == nil || table != nil {
+			t.Fatalf("accepted non-decimal series_index %q", index)
+		}
+	}
+}
+
 func TestReadRejectsSameSizeInPlaceRewrite(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "library.csv")

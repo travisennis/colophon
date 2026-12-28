@@ -200,6 +200,22 @@ func renderBooks(books []library.Publication, updated time.Time) ([]byte, error)
 	return opds.Feed(library.Page{Query: library.Query{Shelf: library.Books, Page: 1, Limit: library.DefaultLimit}, Books: books, Total: len(books)}, updated)
 }
 
+func TestFilteredEmptyGroupTitleOmitted(t *testing.T) {
+	q := library.Query{Shelf: library.Series, GroupID: "abc", Text: "Missing", Page: 1, Limit: 2}
+	body, err := opds.Feed(library.Page{Query: q, Total: 0}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var feed atomFeed
+	if err := xml.Unmarshal(body, &feed); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(feed.Title, "— —") || !strings.Contains(feed.Title, "Missing") {
+		t.Fatalf("empty group title = %q", feed.Title)
+	}
+	assertLink(t, feed.Links, "up", "/opds/series?limit=2&q=Missing", opds.NavigationMediaType)
+}
+
 func TestFilteredGroupPageLinks(t *testing.T) {
 	q := library.Query{Shelf: library.Series, GroupID: "abc", Text: "Café & Tea", Sort: "title", Page: 3, Limit: 2}
 	body, err := opds.Feed(library.Page{Query: q, GroupName: "Special", Total: 9}, time.Time{})

@@ -189,7 +189,7 @@ func (r *Records) Parse(kind string, data []byte) error {
 		}
 		if date != "" {
 			d, err := time.Parse("1/2/2006", date)
-			if err != nil {
+			if err != nil || d.Year() < 1 || d.Year() > 9999 {
 				return errReading
 			}
 			e.Date = d.Format(time.DateOnly)

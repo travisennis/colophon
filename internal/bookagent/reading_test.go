@@ -43,6 +43,22 @@ func TestShortlistRejectsInvalidNames(t *testing.T) {
 	}
 }
 
+func TestReadingDatesRejectYearZero(t *testing.T) {
+	for kind, data := range map[string]string{
+		"history":   "title,author,publication_year,isbn,date_read\nT,A,,,1/1/0000\n",
+		"set-aside": "title,author,isbn,date_stopped,reason\nT,A,,1/1/0000,reason\n",
+		"ratings":   "title,author,rating,rated_on\nT,A,4,1/1/0000\n",
+	} {
+		var r Records
+		if err := r.Parse(kind, []byte(data)); err == nil {
+			t.Fatalf("%s accepted year 0000", kind)
+		}
+		if len(r.History) != 0 || len(r.Stopped) != 0 || len(r.Ratings) != 0 {
+			t.Fatalf("%s retained partial records after year 0000: %+v", kind, r)
+		}
+	}
+}
+
 func TestReadingEventLimit(t *testing.T) {
 	formats := map[string]struct{ header, row string }{
 		"history":   {"title,author,publication_year,isbn,date_read\n", "T%d,A,,,\n"},

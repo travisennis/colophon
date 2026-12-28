@@ -115,7 +115,9 @@ func Feed(p library.Page, updated time.Time) ([]byte, error) {
 	}
 	parent := navigationPath
 	if q.GroupID != "" {
-		title += " — " + p.GroupName
+		if p.GroupName != "" {
+			title += " — " + p.GroupName
+		}
 		up := q
 		up.GroupID, up.Sort, up.Page, up.Reverse = "", "", 1, false
 		parent = Href(up)

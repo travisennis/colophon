@@ -249,6 +249,7 @@ func (l *Library) Browse(q Query) (Page, error) {
 	compact := compactIdentifier(needle)
 	groups := map[string]int{}
 	var rows []matchRow
+	groupExists := false
 	for i := range l.books {
 		pub := &l.books[i].pub
 		if q.Shelf.Personal() && !pub.Reading.Has(q.Shelf) {
@@ -276,7 +277,11 @@ func (l *Library) Browse(q Query) (Page, error) {
 			}
 			id := GroupID(q.Shelf, name)
 			if q.GroupID != "" {
-				if id == q.GroupID && !member {
+				if id != q.GroupID {
+					return
+				}
+				groupExists = true
+				if matches && !member {
 					if page.GroupName == "" {
 						page.GroupName = name
 					}
@@ -296,7 +301,13 @@ func (l *Library) Browse(q Query) (Page, error) {
 			if !ok {
 				index = len(page.Groups)
 				groups[id] = index
-				page.Groups = append(page.Groups, Group{ID: id, Name: name, sortKey: NormalizeText(name)})
+				sortKey := NormalizeText(name)
+				if q.Shelf == Years {
+					if year, err := strconv.Atoi(name); err == nil && year > 0 {
+						sortKey = sortableYear(year)
+					}
+				}
+				page.Groups = append(page.Groups, Group{ID: id, Name: name, sortKey: sortKey})
 			}
 			page.Groups[index].Count++
 		})
@@ -318,7 +329,7 @@ func (l *Library) Browse(q Query) (Page, error) {
 			rows = append(rows, row)
 		}
 	}
-	if q.GroupID != "" && page.GroupName == "" {
+	if q.GroupID != "" && !groupExists {
 		return Page{}, ErrNotFound
 	}
 	page.Total = len(rows)

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/travisennis/colophon/internal/config"
@@ -142,6 +143,40 @@ func TestRatingsOnlyDuplicateSourceRejected(t *testing.T) {
 	}
 	if got["dune.epub"] != 4 || got["brian-dune.epub"] != 5 || got["emma.epub"] != 3 || len(got) != 3 {
 		t.Fatalf("distinct ratings = %v", got)
+	}
+}
+
+func TestConfirmedSetAsideTakesPrecedence(t *testing.T) {
+	dir, cache, state := t.TempDir(), t.TempDir(), t.TempDir()
+	writeInternalBook(t, dir, "first.epub", epubtest.Book{Title: "First", Creators: []string{"Author"}})
+	writeInternalBook(t, dir, "second.epub", epubtest.Book{Title: "Second", Creators: []string{"Author"}})
+	stopped := filepath.Join(state, "stopped")
+	putFile(t, stopped, "title,author,isbn,date_stopped,reason\n"+
+		"First,Other,,1/1/2020,possible\n"+
+		"First,Author,,1/2/2020,confirmed\n"+
+		"Second,Author,,1/3/2020,confirmed\n"+
+		"Second,Other,,1/4/2020,possible\n")
+	cfg := filepath.Join(state, "config.json")
+	putFile(t, cfg, `{"setAsideCSV":"stopped","exposeReading":"set-aside,uncertain"}`)
+
+	l, err := Open(dir, WithCacheDir(cache), WithConfigFile(cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	for _, p := range l.List() {
+		r := p.Reading
+		if r == nil || !r.Stopped || r.PossibleStop || !r.Has(SetAside) || r.Has(Uncertain) {
+			t.Fatalf("%s reading = %+v", p.Filename, r)
+		}
+		if summary := r.Summary(); !strings.Contains(summary, "Set aside") || strings.Contains(summary, "Possible set-aside") {
+			t.Fatalf("%s summary = %q", p.Filename, summary)
+		}
+	}
+
+	both := &Reading{Stopped: true, PossibleStop: true}
+	if both.Has(Uncertain) || strings.Contains(both.Summary(), "Possible set-aside") || !strings.Contains(both.Summary(), "Set aside") {
+		t.Fatalf("manual precedence summary = %q", both.Summary())
 	}
 }
 

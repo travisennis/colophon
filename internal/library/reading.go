@@ -158,7 +158,7 @@ func (r *Reading) Has(s Shelf) bool {
 	case History:
 		return len(r.Dates) > 0
 	case Uncertain:
-		return r.Status == Uncertain || r.PossibleStop
+		return r.Status == Uncertain || (r.PossibleStop && !r.Stopped)
 	default:
 		return r.Status == s
 	}
@@ -178,7 +178,7 @@ func (r *Reading) Summary() string {
 	if r.Stopped {
 		parts = append(parts, "Set aside")
 	}
-	if r.PossibleStop {
+	if r.PossibleStop && !r.Stopped {
 		parts = append(parts, "Possible set-aside")
 	}
 	if len(r.Dates) > 0 {
@@ -234,15 +234,18 @@ func (s *readingSource) project(p *Publication) *Reading {
 	if c.HistoryCSV != "" && c.Enabled(string(status)) {
 		r.Status = status
 	}
+	confirmedStop, possibleStop := false, false
 	for _, position := range s.stopped.Candidates(work, t.Aliases) {
 		event := t.Stopped[position]
 		switch bookagent.Match(work, event.Work, t.Aliases) {
 		case bookagent.Confirmed:
-			r.Stopped = c.Enabled("set-aside")
+			confirmedStop = true
 		case bookagent.Possible:
-			r.PossibleStop = c.Enabled("uncertain")
+			possibleStop = true
 		}
 	}
+	r.Stopped = confirmedStop && c.Enabled("set-aside")
+	r.PossibleStop = !confirmedStop && possibleStop && c.Enabled("uncertain")
 	for _, position := range s.ratings.Candidates(work, t.Aliases) {
 		event := t.Ratings[position]
 		if bookagent.Match(work, event.Work, t.Aliases) == bookagent.Confirmed {

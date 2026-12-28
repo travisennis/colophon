@@ -36,7 +36,9 @@ type Classification struct {
 }
 
 type Table struct {
-	Rows   map[string]Classification
+	Rows map[string]Classification
+	// Digest hashes the raw CSV bytes for reload detection, not for catalog
+	// validators; those derive from the matched projection of Rows.
 	Digest [32]byte
 }
 
@@ -169,6 +171,9 @@ func Parse(data []byte) (*Table, error) {
 			}
 		}
 		if c.SeriesIndex != "" {
+			if !validDecimalNumber(c.SeriesIndex) {
+				return nil, fmt.Errorf("invalid series_index in record %d", n)
+			}
 			pos, err := strconv.ParseFloat(c.SeriesIndex, 64)
 			if err != nil || math.IsInf(pos, 0) || math.IsNaN(pos) {
 				return nil, fmt.Errorf("invalid series_index in record %d", n)
@@ -180,4 +185,30 @@ func Parse(data []byte) (*Table, error) {
 		return nil, errors.New("classification file has no records")
 	}
 	return t, nil
+}
+
+// validDecimalNumber accepts an optional sign and a plain base-10 fraction. It
+// deliberately excludes Go's hexadecimal floats, digit separators, and
+// scientific notation so CSV positions remain ordinary decimal values.
+func validDecimalNumber(value string) bool {
+	if value == "" {
+		return false
+	}
+	i := 0
+	if value[i] == '+' || value[i] == '-' {
+		i++
+	}
+	digits := 0
+	for i < len(value) && value[i] >= '0' && value[i] <= '9' {
+		i++
+		digits++
+	}
+	if i < len(value) && value[i] == '.' {
+		i++
+		for i < len(value) && value[i] >= '0' && value[i] <= '9' {
+			i++
+			digits++
+		}
+	}
+	return digits > 0 && i == len(value)
 }

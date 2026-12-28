@@ -124,6 +124,69 @@ func TestBlankClassificationPreservesEPUB(t *testing.T) {
 	}
 }
 
+func TestOverlayDigestTracksMatchedProjection(t *testing.T) {
+	dir := t.TempDir()
+	cfg, csv := filepath.Join(dir, "config.json"), filepath.Join(dir, "table.csv")
+	putFile(t, cfg, `{"libraryCSV":"table.csv"}`)
+	matched := "book.epub,fiction,fantasy; mystery,novel,54000,novel,180,212,1998,Orbit,2.5,OL1W,curated\n"
+	unmatched := "unmatched.epub,fiction,horror,novel,1000,novel,10,12,2000,Other,1,OL2W,curated\n"
+	putFile(t, csv, csvHeader+matched+unmatched)
+	scan := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	base := &Library{
+		books: []entry{
+			{pub: Publication{ID: "edition-book", Filename: "book.epub", Title: "Book"}},
+			{pub: Publication{ID: "edition-other", Filename: "other.epub", Title: "Other"}},
+		},
+		byID:           map[string]int{"edition-book": 0, "edition-other": 1},
+		catalogUpdated: scan,
+		config:         openConfig{now: func() time.Time { return scan }},
+	}
+	s := classifications{configFile: cfg}
+	if !s.poll(true, io.Discard) || s.table == nil {
+		t.Fatal("initial classification load failed")
+	}
+	first := s.apply(base, nil, io.Discard)
+	firstDigest := first.ClassificationDigest()
+	if firstDigest == ([32]byte{}) {
+		t.Fatal("matched classification produced an empty digest")
+	}
+	rawDigest := s.table.Digest
+
+	// Reorder rows, change CSV quoting and surrounding whitespace, and edit an
+	// unmatched filename without changing the visible matched projection.
+	formatted := `"book.epub"," fiction "," fantasy;  mystery "," novel "," 54000 "," novel "," 180 "," 212 "," 1998 "," Orbit "," 2.5 "," OL1W "," curated "` + "\n"
+	changedUnmatched := "unmatched-renamed.epub,horror,horror,novel,2000,novel,20,22,2001,Other,3,OL2W,other\n"
+	replaceFile(t, csv, csvHeader+changedUnmatched+formatted)
+	if s.poll(false, io.Discard) {
+		t.Fatal("unconfirmed raw edit became visible")
+	}
+	if !s.poll(false, io.Discard) {
+		t.Fatal("raw edit was not reloaded")
+	}
+	if s.table == nil || s.table.Digest == rawDigest {
+		t.Fatal("raw table digest did not change")
+	}
+	second := s.apply(base, first, io.Discard)
+	if second.ClassificationDigest() != firstDigest {
+		t.Fatalf("projection digest changed: %x -> %x", firstDigest, second.ClassificationDigest())
+	}
+	if !second.catalogUpdated.Equal(first.catalogUpdated) {
+		t.Fatalf("catalog timestamp changed: %v -> %v", first.catalogUpdated, second.catalogUpdated)
+	}
+	firstBooks, secondBooks := first.List(), second.List()
+	for i := range firstBooks {
+		if !firstBooks[i].Updated.Equal(secondBooks[i].Updated) {
+			t.Fatalf("book %d timestamp changed: %v -> %v", i, firstBooks[i].Updated, secondBooks[i].Updated)
+		}
+	}
+	if secondBooks[1].Classification != nil {
+		t.Fatal("unmatched book received classification")
+	}
+	if secondBooks[0].Classification == nil || secondBooks[0].Classification.SeriesIndex != "2.5" {
+		t.Fatalf("matched classification changed: %+v", secondBooks[0].Classification)
+	}
+}
+
 func TestOverlayTimestampsFollowScanClock(t *testing.T) {
 	dir := t.TempDir()
 	cfg, csv := filepath.Join(dir, "config.json"), filepath.Join(dir, "table.csv")

@@ -1,6 +1,7 @@
 package library_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -50,9 +51,18 @@ func TestBrowseRecentAndFilteredGroups(t *testing.T) {
 		q.GroupID = g.ID
 		q.Text = "Zulu"
 		filtered, err := lib.Browse(q)
-		if err != nil || filtered.Total != want-1 {
-			t.Fatalf("filtered %+v %v", filtered, err)
+		if want == 2 {
+			if err != nil || filtered.Total != 1 || filtered.GroupName != "Café" || len(filtered.Books) != 1 || filtered.Books[0].Title != "Zulu" {
+				t.Fatalf("matching filtered group %+v %v", filtered, err)
+			}
+		} else {
+			if err != nil || filtered.Total != 0 || filtered.GroupName != "" || len(filtered.Books) != 0 {
+				t.Fatalf("empty filtered group %+v %v", filtered, err)
+			}
 		}
+	}
+	if _, err := lib.Browse(library.Query{Shelf: library.Subjects, GroupID: "missing", Text: "Zulu", Page: 1, Limit: 10}); !errors.Is(err, library.ErrNotFound) {
+		t.Fatalf("missing group with text query err = %v", err)
 	}
 }
 
@@ -94,6 +104,47 @@ func TestBrowseGroupsCanonicalizeNames(t *testing.T) {
 		if book.Title != "Alpha" && book.Title != "Beta" {
 			t.Fatalf("unexpected accented group book %q", book.Title)
 		}
+	}
+}
+
+func TestYearGroupsSortNumerically(t *testing.T) {
+	dir, cache, data := t.TempDir(), t.TempDir(), t.TempDir()
+	for _, year := range []string{"890", "1000", "2000"} {
+		writeBook(t, dir, "year-"+year+".epub", epubtest.Book{Title: "Year " + year})
+	}
+	table := "filename,kind,genre,form,word_count,length_class,pages_est,pages_print,first_publish_year,series,series_index,ol_work_key,source\n" +
+		"year-890.epub,,,,,,,,890,,,,\n" +
+		"year-1000.epub,,,,,,,,1000,,,,\n" +
+		"year-2000.epub,,,,,,,,2000,,,,\n"
+	if err := os.WriteFile(filepath.Join(data, "library.csv"), []byte(table), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(data, "config.json")
+	if err := os.WriteFile(cfg, []byte(`{"libraryCSV":"library.csv"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	lib := openLibraryWithCache(t, dir, cache, library.WithConfigFile(cfg))
+	page, err := lib.Browse(library.Query{Shelf: library.Years, Page: 1, Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, len(page.Groups))
+	for i, group := range page.Groups {
+		names[i] = group.Name
+	}
+	if want := []string{"890", "1000", "2000"}; !slices.Equal(names, want) {
+		t.Fatalf("year groups = %q, want %q", names, want)
+	}
+	reversed, err := lib.Browse(library.Query{Shelf: library.Years, Page: 1, Limit: 10, Reverse: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	names = names[:0]
+	for _, group := range reversed.Groups {
+		names = append(names, group.Name)
+	}
+	if want := []string{"2000", "1000", "890"}; !slices.Equal(names, want) {
+		t.Fatalf("reversed year groups = %q, want %q", names, want)
 	}
 }
 

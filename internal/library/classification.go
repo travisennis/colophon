@@ -2,6 +2,7 @@ package library
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -120,7 +121,6 @@ func (s *classifications) apply(base, previous *Library, out io.Writer) *Library
 	}
 	view := *base
 	view.books = slices.Clone(base.books)
-	view.overlayDigest = s.digest()
 	matched, conflicts := 0, 0
 	for i := range view.books {
 		p := &view.books[i].pub
@@ -135,6 +135,7 @@ func (s *classifications) apply(base, previous *Library, out io.Writer) *Library
 			}
 		}
 	}
+	view.overlayDigest = visibleClassificationDigest(view.books)
 	s.reading.apply(&view)
 	overlayChanged := previous != nil && previous.overlayDigest != view.overlayDigest
 	changed := previous == nil || overlayChanged || previous.generation != base.generation
@@ -181,11 +182,28 @@ func (s *classifications) apply(base, previous *Library, out io.Writer) *Library
 	return &view
 }
 
-func (s *classifications) digest() [32]byte {
-	if s.table != nil {
-		return s.table.Digest
+// visibleClassificationDigest hashes the parsed classifications matched to
+// visible books only. Raw CSV formatting, row order, and unmatched rows do not
+// affect catalog validators or change timestamps.
+func visibleClassificationDigest(books []entry) [32]byte {
+	h := sha256.New()
+	enc := json.NewEncoder(h)
+	matched := false
+	for i := range books {
+		p := &books[i].pub
+		if p.Classification == nil {
+			continue
+		}
+		matched = true
+		_ = enc.Encode(p.ID)
+		_ = enc.Encode(p.Classification)
 	}
-	return [32]byte{}
+	if !matched {
+		return [32]byte{}
+	}
+	var digest [32]byte
+	copy(digest[:], h.Sum(nil))
+	return digest
 }
 
 // ClassificationDigest includes classification data and only the visible
