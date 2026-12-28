@@ -61,7 +61,7 @@ curl -fsSG --data-urlencode 'q=Café & Thé' http://127.0.0.1:8766/opds/search
 
 Search uses a case- and accent-insensitive substring across titles, contributors, series, identifiers, subjects and filenames. The same `q` filter works on book lists and group directories. Directory counts reflect the filter. Follow the returned group links to see matching books.
 
-Pages start at 1 and contain 30 entries by default. Use `limit` from 1 to 100 and follow the feed's `next` links to preserve the query. Book lists accept `sort=title`, `sort=author`, `sort=published` and `sort=recent`. An individual series also accepts `sort=position`. Add `reverse=1` to reverse the order. Missing dates, author names and series positions stay last. A refresh can change page boundaries between requests. Readers can send a feed's ETag back in `If-None-Match` to check for changes. Catalog preconditions evaluate `If-Match` first with strong comparison and return 412 when it fails, then evaluate `If-None-Match` with weak comparison.
+Pages start at 1 and contain 30 entries by default. Use `limit` from 1 to 100 and follow the feed's `next` links to preserve the query. Book lists accept `sort=title`, `sort=author`, `sort=published` and `sort=recent`. An individual series also accepts `sort=position`. Add `reverse=1` to reverse the order. Missing dates, author names and series positions stay last. A refresh can change page boundaries between requests. Readers can send a feed's strong ETag back in `If-None-Match` to check for changes or in `If-Match` to require the same representation. Catalog preconditions evaluate `If-Match` first with strong comparison and return 412 when it fails, then evaluate `If-None-Match` with weak comparison.
 
 ## Optional book-agent classifications
 

@@ -85,6 +85,34 @@ func TestWarmRefreshAndCoalescing(t *testing.T) {
 	}
 }
 
+func TestRunPreparedReleasesOnInvalidInterval(t *testing.T) {
+	dir, cache := t.TempDir(), t.TempDir()
+	writeInternalBook(t, dir, "one.epub", internalRichBook())
+	for _, interval := range []time.Duration{0, -time.Second} {
+		prepared, err := Prepare(dir, WithCacheDir(cache))
+		if err != nil {
+			t.Fatal(err)
+		}
+		live := NewLive()
+		if err := live.RunPrepared(context.Background(), prepared, interval, io.Discard); err == nil {
+			t.Fatalf("RunPrepared accepted interval %v", interval)
+		}
+		if live.Current() != nil {
+			t.Fatal("invalid interval published a snapshot")
+		}
+		if err := prepared.Close(); err != nil {
+			t.Fatalf("Close after RunPrepared error: %v", err)
+		}
+		reopened, err := Prepare(dir, WithCacheDir(cache))
+		if err != nil {
+			t.Fatalf("prepared resources were not released after interval %v: %v", interval, err)
+		}
+		if err := reopened.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestCanceledRefreshNeverPublishes(t *testing.T) {
 	dir, base := t.TempDir(), t.TempDir()
 	opt := WithCacheDir(base)

@@ -3,6 +3,7 @@ package httpserver_test
 import (
 	"encoding/xml"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -54,7 +55,7 @@ func TestSearchDiscoveryAndValidators(t *testing.T) {
 		if path == "/opds/books" {
 			target += "?limit=30&page=1"
 		}
-		for _, validator := range []string{tag, `"other", ` + strings.TrimPrefix(tag, "W/"), "*"} {
+		for _, validator := range []string{tag, "W/" + tag, `"other", ` + tag, "*"} {
 			cached, b := request(t, client, "GET", target, map[string]string{"If-None-Match": validator})
 			if cached.StatusCode != 304 || len(b) != 0 || cached.Header.Get("ETag") != tag {
 				t.Fatalf("%s conditional GET %s %v", path, cached.Status, cached.Header)
@@ -86,22 +87,40 @@ func TestCatalogPreconditionsAndCacheControl(t *testing.T) {
 		t.Fatalf("GET /opds/books = %d, Cache-Control %q", resp.StatusCode, resp.Header.Get("Cache-Control"))
 	}
 	tag := resp.Header.Get("ETag")
-	if !strings.HasPrefix(tag, `W/"`) {
-		t.Fatalf("catalog ETag = %q, want a weak validator", tag)
+	if !strings.HasPrefix(tag, `"`) || strings.HasPrefix(tag, "W/") {
+		t.Fatalf("catalog ETag = %q, want a strong validator", tag)
 	}
-	strong := strings.TrimPrefix(tag, "W/")
+	weak := "W/" + tag
 	for _, tc := range []struct {
 		name    string
 		headers map[string]string
 		want    int
 	}{
 		{"If-Match wildcard", map[string]string{"If-Match": "*"}, http.StatusOK},
+		{"If-Match wildcard with whitespace", map[string]string{"If-Match": "  *  "}, http.StatusOK},
+		{"If-Match current tag", map[string]string{"If-Match": tag}, http.StatusOK},
+		{"If-Match current tag after quoted comma", map[string]string{"If-Match": `"a,b", ` + tag}, http.StatusOK},
 		{"If-Match wildcard then matching If-None-Match", map[string]string{"If-Match": "*", "If-None-Match": tag}, http.StatusNotModified},
-		{"strong If-Match cannot match weak current validator", map[string]string{"If-Match": strong}, http.StatusPreconditionFailed},
-		{"weak If-Match never satisfies strong comparison", map[string]string{"If-Match": tag}, http.StatusPreconditionFailed},
+		{"If-Match current then matching If-None-Match", map[string]string{"If-Match": tag, "If-None-Match": tag}, http.StatusNotModified},
+		{"weak If-Match never satisfies strong comparison", map[string]string{"If-Match": weak}, http.StatusPreconditionFailed},
+		{"stale If-Match", map[string]string{"If-Match": `"stale"`}, http.StatusPreconditionFailed},
 		{"failed If-Match precedes matching If-None-Match", map[string]string{"If-Match": `"stale"`, "If-None-Match": tag}, http.StatusPreconditionFailed},
-		{"weak If-None-Match list matches", map[string]string{"If-None-Match": `"other", ` + tag}, http.StatusNotModified},
-		{"strong If-None-Match uses weak comparison", map[string]string{"If-None-Match": strong}, http.StatusNotModified},
+		{"malformed If-Match wildcard suffix", map[string]string{"If-Match": "*garbage"}, http.StatusPreconditionFailed},
+		{"malformed If-Match tag suffix", map[string]string{"If-Match": tag + "garbage"}, http.StatusPreconditionFailed},
+		{"malformed If-Match adjacent tags", map[string]string{"If-Match": tag + tag}, http.StatusPreconditionFailed},
+		{"malformed If-Match mixed wildcard", map[string]string{"If-Match": "*, " + tag}, http.StatusPreconditionFailed},
+		{"malformed If-Match lowercase weak prefix", map[string]string{"If-Match": "w/" + tag}, http.StatusPreconditionFailed},
+		{"If-None-Match current tag", map[string]string{"If-None-Match": tag}, http.StatusNotModified},
+		{"If-None-Match weak list matches", map[string]string{"If-None-Match": `"other", ` + weak}, http.StatusNotModified},
+		{"If-None-Match quoted comma in opaque tag", map[string]string{"If-None-Match": `"a,b", ` + tag}, http.StatusNotModified},
+		{"weak If-None-Match uses weak comparison", map[string]string{"If-None-Match": weak}, http.StatusNotModified},
+		{"If-None-Match tolerates empty list elements", map[string]string{"If-None-Match": `, , "other", ` + tag + " ,"}, http.StatusNotModified},
+		{"stale If-None-Match", map[string]string{"If-None-Match": `"stale"`}, http.StatusOK},
+		{"malformed If-None-Match wildcard suffix", map[string]string{"If-None-Match": "*garbage"}, http.StatusOK},
+		{"malformed If-None-Match tag suffix", map[string]string{"If-None-Match": tag + "garbage"}, http.StatusOK},
+		{"malformed If-None-Match adjacent tags", map[string]string{"If-None-Match": tag + tag}, http.StatusOK},
+		{"malformed If-None-Match mixed wildcard", map[string]string{"If-None-Match": "*, " + tag}, http.StatusOK},
+		{"malformed If-None-Match lowercase weak prefix", map[string]string{"If-None-Match": "w/" + tag}, http.StatusOK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resp, body := request(t, client, http.MethodGet, ts.URL+"/opds/books", tc.headers)
@@ -117,11 +136,38 @@ func TestCatalogPreconditionsAndCacheControl(t *testing.T) {
 			if tc.want == http.StatusNotModified && len(body) != 0 {
 				t.Fatalf("304 body = %q", body)
 			}
+			if tc.want == http.StatusOK && (len(body) == 0 || !strings.Contains(string(body), "<feed")) {
+				t.Fatalf("200 body = %q", body)
+			}
 			if tc.want == http.StatusPreconditionFailed && !strings.Contains(string(body), "precondition failed") {
 				t.Fatalf("412 body = %q", body)
 			}
 		})
 	}
+
+	checkHeaders := func(name string, values []string, want int) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, ts.URL+"/opds/books", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, value := range values {
+			req.Header.Add(name, value)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Fatalf("%s %q = %d, want %d", name, values, resp.StatusCode, want)
+		}
+	}
+	checkHeaders("If-None-Match", []string{`"other"`, tag}, http.StatusNotModified)
+	checkHeaders("If-None-Match", []string{tag, "garbage"}, http.StatusOK)
+	checkHeaders("If-Match", []string{`"other"`, tag}, http.StatusOK)
+	checkHeaders("If-Match", []string{"*", tag}, http.StatusPreconditionFailed)
 }
 
 func TestCatalogBoundsAndErrors(t *testing.T) {

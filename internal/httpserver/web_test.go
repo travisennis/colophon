@@ -217,29 +217,55 @@ func TestWebGroupNavigationAndAssets(t *testing.T) {
 	}
 }
 
-func TestSearchFormClearingReturnsLibraryList(t *testing.T) {
-	dir := t.TempDir()
-	writeBook(t, dir, "one.epub", epubtest.Book{Title: "One", Creators: []string{"Author"}})
-	ts, _ := startServer(t, dir)
-	client := ts.Client()
-	raw := string(webGet(t, client, ts.URL+"/?shelf=search&q=One", "text/html", nil))
+func searchForm(t *testing.T, raw string) (string, url.Values) {
+	t.Helper()
 	form := regexp.MustCompile(`(?s)<form[^>]*action="([^"]+)"[^>]*>(.*?)</form>`).FindStringSubmatch(raw)
 	if form == nil {
 		t.Fatal("search form missing")
 	}
 	params := url.Values{}
 	for _, match := range regexp.MustCompile(`<input type="hidden" name="([^"]+)" value="([^"]*)">`).FindAllStringSubmatch(form[2], -1) {
-		name, value := htmlpkg.UnescapeString(match[1]), htmlpkg.UnescapeString(match[2])
-		if name == "shelf" && value == "search" {
-			t.Fatal("search form keeps the required-text shelf hidden")
-		}
-		params.Set(name, value)
+		params.Set(htmlpkg.UnescapeString(match[1]), htmlpkg.UnescapeString(match[2]))
+	}
+	return htmlpkg.UnescapeString(form[1]), params
+}
+
+func TestSearchFormClearingReturnsLibraryList(t *testing.T) {
+	dir := t.TempDir()
+	writeBook(t, dir, "one.epub", epubtest.Book{Title: "Alpha Book", Creators: []string{"Author"}})
+	writeBook(t, dir, "two.epub", epubtest.Book{Title: "Beta Book", Creators: []string{"Author"}})
+	ts, _ := startServer(t, dir)
+	client := ts.Client()
+	raw := string(webGet(t, client, ts.URL+"/?shelf=search&q=Alpha", "text/html", nil))
+	action, params := searchForm(t, raw)
+	if params.Get("shelf") != "search" {
+		t.Fatalf("search form shelf = %q, want search", params.Get("shelf"))
 	}
 	// Simulate clearing the visible search input and submitting the form.
 	params.Set("q", "")
-	resp, body := request(t, client, http.MethodGet, ts.URL+htmlpkg.UnescapeString(form[1])+"?"+params.Encode(), nil)
-	if resp.StatusCode != http.StatusOK || !bytes.Contains(body, []byte("<title>All books · Colophon</title>")) || !bytes.Contains(body, []byte("One")) {
+	resp, body := request(t, client, http.MethodGet, ts.URL+action+"?"+params.Encode(), nil)
+	if resp.StatusCode != http.StatusOK || !bytes.Contains(body, []byte("<title>All books · Colophon</title>")) || !bytes.Contains(body, []byte("Alpha Book")) || !bytes.Contains(body, []byte("Beta Book")) {
 		t.Fatalf("cleared search = %d %s", resp.StatusCode, body)
+	}
+}
+
+func TestSearchFormEditingPreservesSearchShelf(t *testing.T) {
+	dir := t.TempDir()
+	writeBook(t, dir, "one.epub", epubtest.Book{Title: "Alpha Book", Creators: []string{"Author"}})
+	writeBook(t, dir, "two.epub", epubtest.Book{Title: "Beta Book", Creators: []string{"Author"}})
+	ts, _ := startServer(t, dir)
+	client := ts.Client()
+	raw := string(webGet(t, client, ts.URL+"/?shelf=search&q=Alpha", "text/html", nil))
+	action, params := searchForm(t, raw)
+	if params.Get("shelf") != "search" {
+		t.Fatalf("search form shelf = %q, want search", params.Get("shelf"))
+	}
+	// Simulate editing the query without clearing it first.
+	params.Set("q", "Beta")
+	resp, body := request(t, client, http.MethodGet, ts.URL+action+"?"+params.Encode(), nil)
+	if resp.StatusCode != http.StatusOK || !bytes.Contains(body, []byte("<title>Search results · Colophon</title>")) ||
+		!bytes.Contains(body, []byte("Matching “Beta”")) || !bytes.Contains(body, []byte("Beta Book")) || bytes.Contains(body, []byte("Alpha Book")) {
+		t.Fatalf("edited search = %d %s", resp.StatusCode, body)
 	}
 }
 
@@ -264,6 +290,11 @@ func TestDetailContextValidation(t *testing.T) {
 		t.Fatal("no books")
 	}
 	detail := ts.URL + "/books/" + page.Books[0].ID
+	var apiDetail webBook
+	webGet(t, client, ts.URL+"/api/books/"+page.Books[0].ID+"?page=999&shelf=authors&group=deadbeef", "application/json", &apiDetail)
+	if apiDetail.ID != page.Books[0].ID {
+		t.Fatalf("API detail with list context = %+v", apiDetail)
+	}
 	var directory struct {
 		Groups []struct {
 			URL string

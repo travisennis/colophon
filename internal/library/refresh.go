@@ -43,7 +43,8 @@ func (v *Live) Verify() {
 type scanMode struct{ background, confirmEmpty, verify bool }
 
 // Prepared owns validated root and cache resources acquired before startup.
-// RunPrepared takes ownership; Close releases an unused preparation.
+// RunPrepared takes ownership, including when it rejects an invalid
+// preparation or interval; Close releases an unused preparation.
 type Prepared struct {
 	owner *Library
 	prev  *cachedGeneration
@@ -89,6 +90,9 @@ func (v *Live) Run(ctx context.Context, dir string, interval time.Duration, out 
 // single scan.
 func (v *Live) RunPrepared(ctx context.Context, prepared *Prepared, interval time.Duration, out io.Writer) error {
 	if interval <= 0 {
+		if prepared != nil {
+			_ = prepared.Close()
+		}
 		return errors.New("rescan interval must be positive")
 	}
 	if prepared == nil || prepared.owner == nil {

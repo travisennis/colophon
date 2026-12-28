@@ -56,12 +56,8 @@ func (h *handler) handleWeb(w http.ResponseWriter, r *http.Request) {
 		}
 		// A detail page carries the list context for its Back link. Ignore
 		// context the library cannot list instead of emitting a broken link.
-		if q != defaultQuery {
-			if _, err := h.lib.Browse(q); err != nil {
-				q = defaultQuery
-			}
-		}
-		view = web.Detail(book, q)
+		// API detail responses omit the Back link and skip list validation.
+		view = web.Detail(book, detailContext(h.lib, q, defaultQuery, api))
 	} else {
 		p, err := h.lib.Browse(q)
 		if errors.Is(err, library.ErrNotFound) {
@@ -84,4 +80,14 @@ func (h *handler) handleWeb(w http.ResponseWriter, r *http.Request) {
 		media = "application/json"
 	}
 	writeDocument(w, r, media, data)
+}
+
+func detailContext(lib *library.Library, q, defaults library.Query, api bool) library.Query {
+	if api || q == defaults {
+		return q
+	}
+	if _, err := lib.Browse(q); err != nil {
+		return defaults
+	}
+	return q
 }
