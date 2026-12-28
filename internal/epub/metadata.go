@@ -334,76 +334,238 @@ func parseSeriesPosition(raw string) (float64, bool) {
 
 // plainText converts an untrusted description string into display text. Markup
 // is reduced to text, script and style contents are dropped and whitespace is
-// collapsed.
+// collapsed. Markup is stripped before character references are decoded so
+// encoded text such as "&lt;" is not mistaken for a tag.
 func plainText(s string) string {
 	if strings.TrimSpace(s) == "" {
 		return ""
 	}
-	s = html.UnescapeString(s)
-	if strings.ContainsRune(s, '<') && strings.ContainsRune(s, '>') {
+	if strings.IndexByte(s, '<') >= 0 {
 		s = stripTags(s)
 	}
+	s = html.UnescapeString(s)
 	return strings.Join(strings.Fields(s), " ")
 }
 
+// stripTags removes HTML-like markup in a single linear pass. It recognizes
+// quoted attributes, comments, declarations, CDATA, and raw script/style text.
+// Anything that does not begin a real construct is kept as literal text.
 func stripTags(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
-	skipDepth := 0
 	for i := 0; i < len(s); {
-		c := s[i]
-		if c != '<' {
-			if skipDepth == 0 {
-				b.WriteByte(c)
+		if s[i] != '<' {
+			j := strings.IndexByte(s[i:], '<')
+			if j < 0 {
+				b.WriteString(s[i:])
+				break
 			}
+			b.WriteString(s[i : i+j])
+			i += j
+			continue
+		}
+
+		if strings.HasPrefix(s[i:], "<!--") {
+			i = skipComment(s, i+len("<!--"))
+			continue
+		}
+		if strings.HasPrefix(s[i:], "<![CDATA[") {
+			start := i + len("<![CDATA[")
+			end := strings.Index(s[start:], "]]>")
+			if end < 0 {
+				b.WriteString(s[start:])
+				break
+			}
+			b.WriteString(s[start : start+end])
+			i = start + end + len("]]>")
+			continue
+		}
+		if strings.HasPrefix(s[i:], "<!") || strings.HasPrefix(s[i:], "<?") {
+			next, ok := scanMarkupEnd(s, i+2)
+			if !ok {
+				break
+			}
+			i = next
+			continue
+		}
+
+		nameStart := -1
+		closing := false
+		switch {
+		case strings.HasPrefix(s[i:], "</") && i+2 < len(s) && isASCIILetter(s[i+2]):
+			nameStart = i + 2
+			closing = true
+		case i+1 < len(s) && isASCIILetter(s[i+1]):
+			nameStart = i + 1
+		}
+		if nameStart < 0 {
+			b.WriteByte('<')
 			i++
 			continue
 		}
-		relEnd := strings.IndexByte(s[i+1:], '>')
-		if relEnd < 0 {
-			if skipDepth == 0 {
-				b.WriteByte(c)
-			}
-			i++
-			continue
+
+		name, next, selfClosing, ok := scanTag(s, nameStart)
+		if !ok {
+			// Preserve an unclosed tag-like prefix rather than dropping the
+			// remaining text.
+			b.WriteString(s[i:])
+			break
 		}
-		rawTag := s[i+1 : i+1+relEnd]
-		trimmed := strings.TrimSpace(rawTag)
-		if trimmed == "" || !(isASCIILetter(trimmed[0]) || trimmed[0] == '/' || trimmed[0] == '!' || trimmed[0] == '?') {
-			if skipDepth == 0 {
-				b.WriteByte(c)
-			}
-			i++
-			continue
-		}
-		i += relEnd + 2
-		closing := strings.HasPrefix(trimmed, "/")
-		selfClosing := strings.HasSuffix(trimmed, "/")
-		name := trimmed
+		i = next
 		if closing {
-			name = strings.TrimSpace(strings.TrimPrefix(trimmed, "/"))
-		} else if strings.HasPrefix(name, "!") || strings.HasPrefix(name, "?") {
-			continue
-		}
-		if idx := strings.IndexAny(name, " \t\r\n/"); idx >= 0 {
-			name = name[:idx]
-		}
-		name = strings.ToLower(name)
-		if name == "script" || name == "style" {
-			if closing {
-				if skipDepth > 0 {
-					skipDepth--
-				}
-			} else if !selfClosing {
-				skipDepth++
+			if isBlockTag(name) {
+				b.WriteByte(' ')
 			}
 			continue
 		}
-		if skipDepth == 0 && isBlockTag(name) {
+		if !selfClosing && (name == "script" || name == "style") {
+			i = skipRawElement(s, i, name)
+			continue
+		}
+		if isBlockTag(name) {
 			b.WriteByte(' ')
 		}
 	}
 	return b.String()
+}
+
+// scanTag scans a start or end tag whose name starts at start. It returns the
+// lowercase name, the index just past the closing '>', and whether the tag is
+// self-closing. Quoted attribute values may contain '>' or '<'.
+func scanTag(s string, start int) (name string, next int, selfClosing bool, ok bool) {
+	i := start
+	for i < len(s) && !isTagNameTerminator(s[i]) {
+		i++
+	}
+	name = strings.ToLower(s[start:i])
+	for i < len(s) {
+		switch c := s[i]; {
+		case isHTMLSpace(c):
+			i++
+			continue
+		case c == '>':
+			return name, i + 1, false, true
+		case c == '/':
+			if i+1 < len(s) && s[i+1] == '>' {
+				return name, i + 2, true, true
+			}
+			i++
+			continue
+		}
+
+		// Attribute name.
+		for i < len(s) && !isHTMLSpace(s[i]) && s[i] != '=' && s[i] != '>' && s[i] != '/' {
+			i++
+		}
+		for i < len(s) && isHTMLSpace(s[i]) {
+			i++
+		}
+		if i >= len(s) || s[i] != '=' {
+			continue
+		}
+		i++
+		for i < len(s) && isHTMLSpace(s[i]) {
+			i++
+		}
+		if i >= len(s) {
+			return name, 0, false, false
+		}
+		if quote := s[i]; quote == '"' || quote == '\'' {
+			i++
+			for i < len(s) && s[i] != quote {
+				i++
+			}
+			if i >= len(s) {
+				return name, 0, false, false
+			}
+			i++
+			continue
+		}
+		// Unquoted attribute value.
+		for i < len(s) && !isHTMLSpace(s[i]) && s[i] != '>' {
+			i++
+		}
+	}
+	return name, 0, false, false
+}
+
+// skipRawElement skips the raw text of a script or style element through its
+// matching end tag. Raw text ends only at a case-insensitive closing tag name
+// followed by a tag-name terminator, so a bare '<' in the content cannot hide
+// the real end tag.
+func skipRawElement(s string, start int, name string) int {
+	for i := start; i < len(s); i++ {
+		if s[i] != '<' || i+1 >= len(s) || s[i+1] != '/' {
+			continue
+		}
+		j := i + 2
+		if j+len(name) > len(s) || !strings.EqualFold(s[j:j+len(name)], name) {
+			continue
+		}
+		k := j + len(name)
+		if k < len(s) && !isTagNameTerminator(s[k]) {
+			continue
+		}
+		next, ok := scanMarkupEnd(s, k)
+		if !ok {
+			return len(s)
+		}
+		return next
+	}
+	return len(s)
+}
+
+// skipComment returns the index just past the end of a comment whose body
+// starts at start. It handles the HTML abrupt-closing forms as well as --> and
+// --!>.
+func skipComment(s string, start int) int {
+	if start < len(s) {
+		if s[start] == '>' {
+			return start + 1
+		}
+		if s[start] == '-' && start+1 < len(s) && s[start+1] == '>' {
+			return start + 2
+		}
+	}
+	for i := start; i < len(s); i++ {
+		if s[i] != '-' || i+1 >= len(s) || s[i+1] != '-' {
+			continue
+		}
+		if i+2 < len(s) && s[i+2] == '>' {
+			return i + 3
+		}
+		if i+3 < len(s) && s[i+2] == '!' && s[i+3] == '>' {
+			return i + 4
+		}
+	}
+	return len(s)
+}
+
+// scanMarkupEnd returns the index just past the first '>' outside quotes that
+// starts at or after start.
+func scanMarkupEnd(s string, start int) (int, bool) {
+	var quote byte
+	for i := start; i < len(s); i++ {
+		switch c := s[i]; {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote = c
+		case c == '>':
+			return i + 1, true
+		}
+	}
+	return 0, false
+}
+
+func isTagNameTerminator(b byte) bool {
+	return isHTMLSpace(b) || b == '/' || b == '>'
+}
+
+func isHTMLSpace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\f'
 }
 
 func isASCIILetter(b byte) bool {
