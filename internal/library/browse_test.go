@@ -53,6 +53,84 @@ func TestBrowseRecentAndFilteredGroups(t *testing.T) {
 	}
 }
 
+func TestBrowseGroupsCanonicalizeNames(t *testing.T) {
+	dir := t.TempDir()
+	writeBook(t, dir, "a.epub", epubtest.Book{Title: "Alpha", Subjects: []string{"Caf\u00e9"}})
+	writeBook(t, dir, "b.epub", epubtest.Book{Title: "Beta", Subjects: []string{"Cafe\u0301"}})
+	writeBook(t, dir, "c.epub", epubtest.Book{Title: "Gamma", Subjects: []string{"Cafe"}})
+	lib := openLibrary(t, dir)
+	accented := library.GroupID(library.Subjects, "Caf\u00e9")
+	if accented != library.GroupID(library.Subjects, "Cafe\u0301") {
+		t.Fatal("NFC and NFD names have different group IDs")
+	}
+	if accented != library.GroupID(library.Subjects, "  CAFE\u0301  ") {
+		t.Fatal("case-folded NFD name has a different group ID")
+	}
+	unaccented := library.GroupID(library.Subjects, "Cafe")
+	if accented == unaccented {
+		t.Fatal("accented and unaccented names share a group ID")
+	}
+
+	page, err := lib.Browse(library.Query{Shelf: library.Subjects, Page: 1, Limit: 10})
+	if err != nil || len(page.Groups) != 2 {
+		t.Fatalf("groups = %+v, err = %v", page.Groups, err)
+	}
+	counts := map[string]int{}
+	for _, g := range page.Groups {
+		counts[g.ID] = g.Count
+	}
+	if counts[accented] != 2 || counts[unaccented] != 1 {
+		t.Fatalf("group counts = %v, want accented=2 unaccented=1", counts)
+	}
+
+	filtered, err := lib.Browse(library.Query{Shelf: library.Subjects, GroupID: accented, Page: 1, Limit: 10})
+	if err != nil || filtered.Total != 2 || len(filtered.Books) != 2 {
+		t.Fatalf("filtered group = %+v, err = %v", filtered, err)
+	}
+	for _, book := range filtered.Books {
+		if book.Title != "Alpha" && book.Title != "Beta" {
+			t.Fatalf("unexpected accented group book %q", book.Title)
+		}
+	}
+}
+
+func TestUnifiedSortKeys(t *testing.T) {
+	dir := t.TempDir()
+	writeBook(t, dir, "title-p.epub", epubtest.Book{
+		Title: "Ṕ", Creators: []string{"Q"}, Subjects: []string{"Ṕ"},
+		Series: []epubtest.SeriesSpec{{Name: "Ṕ", Type: "series", Position: "1"}},
+	})
+	writeBook(t, dir, "title-q.epub", epubtest.Book{
+		Title: "Q", Creators: []string{"Ṕ"}, Subjects: []string{"Q"},
+		Series: []epubtest.SeriesSpec{{Name: "Q", Type: "series", Position: "1"}},
+	})
+	lib := openLibrary(t, dir)
+	books := lib.List()
+	if len(books) != 2 || books[0].Title != "Ṕ" || books[0].TitleSort != "p" || books[1].TitleSort != "q" {
+		t.Fatalf("title sort = %+v", books)
+	}
+
+	byFilename := map[string]library.Publication{}
+	for _, book := range books {
+		byFilename[book.Filename] = book
+	}
+	if byFilename["title-p.epub"].TitleSort != "p" || byFilename["title-q.epub"].TitleSort != "q" {
+		t.Fatalf("title sort keys = %q, %q", byFilename["title-p.epub"].TitleSort, byFilename["title-q.epub"].TitleSort)
+	}
+
+	byAuthor, err := lib.Browse(library.Query{Shelf: library.Books, Sort: "author", Page: 1, Limit: 10})
+	if err != nil || len(byAuthor.Books) != 2 || byAuthor.Books[0].Filename != "title-q.epub" {
+		t.Fatalf("author sort = %+v, err = %v", byAuthor.Books, err)
+	}
+
+	for _, shelf := range []library.Shelf{library.Authors, library.Subjects, library.Series} {
+		page, err := lib.Browse(library.Query{Shelf: shelf, Page: 1, Limit: 10})
+		if err != nil || len(page.Groups) != 2 || page.Groups[0].Name != "Ṕ" {
+			t.Fatalf("%s group sort = %+v, err = %v", shelf, page.Groups, err)
+		}
+	}
+}
+
 func TestReversibleBookOrders(t *testing.T) {
 	dir := t.TempDir()
 	for _, spec := range []struct{ title, name, fileAs, date, position string }{

@@ -2,6 +2,7 @@ package library
 
 import (
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -115,7 +116,7 @@ func TestCacheStoresNormalizedTablesAndTransactionalGenerations(t *testing.T) {
 	}
 	for key, want := range map[string]string{
 		"schema_version":    "1",
-		"extractor_version": "1",
+		"extractor_version": fmt.Sprint(extractorVersion),
 	} {
 		var value string
 		if err := db.QueryRow("SELECT meta_value FROM cache_meta WHERE meta_key = ?", key).Scan(&value); err != nil {
@@ -367,7 +368,7 @@ func TestCacheVersionMismatchRebuilds(t *testing.T) {
 	if err := db.QueryRow("SELECT meta_value FROM cache_meta WHERE meta_key = 'extractor_version'").Scan(&extractor); err != nil {
 		t.Fatal(err)
 	}
-	if extractor != "1" {
+	if extractor != fmt.Sprint(extractorVersion) {
 		t.Fatalf("rebuilt extractor_version = %q", extractor)
 	}
 }

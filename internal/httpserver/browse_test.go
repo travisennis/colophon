@@ -183,6 +183,23 @@ func TestBrowseShelf(t *testing.T) {
 	}
 }
 
+func TestBrowseCanonicalGroupFeed(t *testing.T) {
+	dir := t.TempDir()
+	writeBook(t, dir, "a.epub", epubtest.Book{Title: "Alpha", Subjects: []string{"Caf\u00e9"}})
+	writeBook(t, dir, "b.epub", epubtest.Book{Title: "Beta", Subjects: []string{"Cafe\u0301"}})
+	writeBook(t, dir, "c.epub", epubtest.Book{Title: "Gamma", Subjects: []string{"Cafe"}})
+	ts, _ := startServer(t, dir)
+	client := ts.Client()
+	groups := browseGetFeed(t, client, ts.URL+"/opds/subjects", opds.NavigationMediaType)
+	if len(groups.Entries) != 2 {
+		t.Fatalf("subject groups = %d, want 2", len(groups.Entries))
+	}
+	feed := browseGroupFeed(t, client, ts.URL, "/opds/subjects", "Caf\u00e9", "2 books")
+	if len(feed.Entries) != 2 {
+		t.Fatalf("canonical group entries = %d, want 2", len(feed.Entries))
+	}
+}
+
 func TestBrowseSearch(t *testing.T) {
 	dir := t.TempDir()
 	writeBrowseShelf(t, dir)

@@ -3,7 +3,12 @@ package library
 import (
 	"strings"
 	"unicode"
+
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
 )
+
+var textFold = cases.Fold()
 
 // SearchInputs holds normalized, case-folded, accent-insensitive values for
 // one edition, shared by catalog search and filtering.
@@ -17,18 +22,20 @@ type SearchInputs struct {
 	Text        string
 }
 
-// NormalizeText folds text for substring matching: case is lowered, common
-// Latin accents and ligatures are folded to ASCII, combining marks are
-// dropped, and runs of whitespace collapse to one space.
+// NormalizeText folds text for substring matching and sort keys: NFKD
+// compatibility normalization and full Unicode case folding are followed by
+// stripping combining marks and collapsing whitespace. A small transliteration
+// set handles Latin letters that NFKD does not decompose.
 func NormalizeText(s string) string {
 	if s == "" {
 		return ""
 	}
+	folded := norm.NFKD.String(textFold.String(s))
 	var b strings.Builder
-	b.Grow(len(s))
+	b.Grow(len(folded))
 	pendingSpace := false
-	for _, r := range s {
-		if unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Cf, r) {
+	for _, r := range folded {
+		if unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Me, r) || unicode.Is(unicode.Cf, r) {
 			continue
 		}
 		if unicode.IsSpace(r) {
@@ -37,24 +44,24 @@ func NormalizeText(s string) string {
 			}
 			continue
 		}
-		folded := foldRune(r)
-		if folded == "" {
-			continue
-		}
 		if pendingSpace && b.Len() > 0 {
 			b.WriteByte(' ')
 		}
 		pendingSpace = false
-		b.WriteString(folded)
+		if replacement, ok := transliterations[r]; ok {
+			b.WriteString(replacement)
+			continue
+		}
+		b.WriteRune(r)
 	}
 	return b.String()
 }
 
-func foldRune(r rune) string {
-	if folded, ok := accentFold[r]; ok {
-		return folded
-	}
-	return string(unicode.ToLower(r))
+// canonicalName canonicalizes and fully case-folds a name while preserving
+// accents and collapsing runs of whitespace.
+func canonicalName(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	return norm.NFC.String(textFold.String(norm.NFC.String(s)))
 }
 
 func compactIdentifier(s string) string {
@@ -140,42 +147,19 @@ func buildSearchInputs(pub *Publication) SearchInputs {
 	return out
 }
 
-var accentFold = func() map[rune]string {
-	folds := make(map[rune]string, 320)
-	add := func(folded, runes string) {
-		for _, r := range runes {
-			folds[r] = folded
-		}
-	}
-	add("a", "ÀÁÂÃÄÅàáâãäåĀāĂăĄąǍǎǞǟǠǡǺǻȀȁȂȃ")
-	add("ae", "ÆæǢǣǼǽ")
-	add("b", "ƁƀƂƃ")
-	add("c", "ÇçĆćĈĉĊċČčƇƈ")
-	add("d", "ÐðĎďĐđƉƊƋƌ")
-	add("dz", "Ǳǲǳ")
-	add("e", "ÈÉÊËèéêëĒēĔĕĖėĘęĚěƎƏƐǝȄȅȆȇ")
-	add("f", "Ƒƒ")
-	add("g", "ĜĝĞğĠġĢģƓƔǤǥǦǧǴǵ")
-	add("h", "ĤĥĦħǶ")
-	add("i", "ÌÍÎÏìíîïĨĩĪīĬĭĮįİıƖƗǏǐȈȉȊȋ")
-	add("ij", "Ĳĳ")
-	add("j", "Ĵĵǰ")
-	add("k", "ĶķĸƘƙǨǩ")
-	add("l", "ĹĺĻļĽľĿŀŁłƚƛ")
-	add("m", "Ɯ")
-	add("n", "ÑñŃńŅņŇňŉŊŋƝƞǸǹ")
-	add("o", "ÒÓÔÕÖØòóôõöøŌōŎŏŐőƠơƟƢƣǑǒǪǫǬǭǾǿȌȍȎȏ")
-	add("oe", "Œœ")
-	add("p", "Ƥƥ")
-	add("r", "ŔŕŖŗŘřƦȐȑȒȓ")
-	add("s", "ŚśŜŝŞşŠšſƧƨƩƪȘș")
-	add("t", "ŢţŤťŦŧƫƬƭƮȚț")
-	add("th", "Þþ")
-	add("u", "ÙÚÛÜùúûüŨũŪūŬŭŮůŰűŲųƯưƱǓǔǕǖǗǘǙǚǛǜȔȕȖȗ")
-	add("v", "Ʋ")
-	add("w", "ŴŵǷ")
-	add("y", "ÝýÿŶŷŸƳƴ")
-	add("z", "ŹźŻżŽžƵƶƷƸƹƺǮǯ")
-	add("ss", "ß")
-	return folds
-}()
+// transliterations covers common Latin letters that NFKD does not
+// decompose. Full case folding already maps sharp-s and final sigma.
+var transliterations = map[rune]string{
+	'æ': "ae", 'ǣ': "ae", 'ǽ': "ae",
+	'œ': "oe",
+	'ø': "o", 'ǿ': "o",
+	'ł': "l",
+	'đ': "d", 'ð': "d",
+	'ħ': "h",
+	'ı': "i",
+	'ĸ': "k",
+	'ŋ': "n",
+	'ŧ': "t",
+	'þ': "th",
+	'ə': "e", 'ɛ': "e", 'ǝ': "e",
+}

@@ -135,10 +135,10 @@ func (l *Library) Count() int        { return len(l.books) }
 func (l *Library) Generation() int64 { return l.generation }
 
 // GroupID keeps accents so search can fold two names to the same text
-// without merging their author pages.
+// without merging their author pages. Canonically equivalent and
+// case-folded names share one ID.
 func GroupID(s Shelf, name string) string {
-	name = strings.Join(strings.Fields(name), " ")
-	sum := sha256.Sum256([]byte(string(s) + "\x00" + strings.ToLower(name)))
+	sum := sha256.Sum256([]byte(string(s) + "\x00" + canonicalName(name)))
 	return hex.EncodeToString(sum[:16])
 }
 
