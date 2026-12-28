@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/text/cases"
 )
 
 type rawElement struct {
@@ -69,6 +71,63 @@ type guideReference struct {
 type rawCollection struct {
 	ID   string
 	Name string
+}
+
+var seriesGroupFold = cases.Fold()
+
+type seriesGroupKey struct {
+	name string
+	kind string
+}
+
+func normalizedSeriesGroup(name, kind string) seriesGroupKey {
+	kind = seriesGroupFold.String(strings.TrimSpace(kind))
+	if kind == "" {
+		kind = "series"
+	}
+	return seriesGroupKey{
+		name: seriesGroupFold.String(strings.TrimSpace(name)),
+		kind: kind,
+	}
+}
+
+type seriesGroupState struct {
+	name          string
+	firstPosition float64
+	hasPosition   bool
+	conflict      bool
+}
+
+type warningSet struct {
+	messages []string
+	dropped  bool
+}
+
+func (w *warningSet) add(message string) {
+	if len(w.messages) >= MaxWarnings {
+		w.dropped = true
+		return
+	}
+	w.messages = append(w.messages, message)
+}
+
+func (w *warningSet) addf(format string, args ...any) {
+	if len(w.messages) >= MaxWarnings {
+		w.dropped = true
+		return
+	}
+	w.messages = append(w.messages, fmt.Sprintf(format, args...))
+}
+
+func (w *warningSet) list() []string {
+	if !w.dropped {
+		return w.messages
+	}
+	if MaxWarnings <= 1 {
+		return []string{omittedWarningsMessage}
+	}
+	w.messages[MaxWarnings-1] = omittedWarningsMessage
+	return w.messages[:MaxWarnings]
 }
 
 func parsePackage(data []byte, packagePath string) (Publication, []string, error) {
@@ -326,7 +385,7 @@ func parseGuide(dec *xml.Decoder) ([]guideReference, error) {
 }
 
 func resolvePublication(pub *Publication, elems []rawElement, metas []rawMeta, manifest []manifestItem, guide []guideReference, packagePath string) []string {
-	var warnings []string
+	var warnings warningSet
 	packageDir := path.Dir(packagePath)
 	if packageDir == "." {
 		packageDir = ""
@@ -362,7 +421,7 @@ func resolvePublication(pub *Publication, elems []rawElement, metas []rawMeta, m
 		item.Resolved = resolved
 		item.Safe = ok
 		if !ok && item.Href != "" {
-			warnings = append(warnings, fmt.Sprintf("unsafe manifest path %q", item.Href))
+			warnings.addf("unsafe manifest path %q", item.Href)
 		}
 	}
 
@@ -377,7 +436,7 @@ func resolvePublication(pub *Publication, elems []rawElement, metas []rawMeta, m
 		target = strings.TrimSpace(target)
 		property := strings.ToLower(strings.TrimSpace(m.Property))
 		if target == "" || property == "" {
-			warnings = append(warnings, "incomplete metadata refinement")
+			warnings.add("incomplete metadata refinement")
 			continue
 		}
 		refs[target] = append(refs[target], refinement{
@@ -393,7 +452,7 @@ func resolvePublication(pub *Publication, elems []rawElement, metas []rawMeta, m
 	}
 	for _, target := range targetOrder {
 		if !knownIDs[target] {
-			warnings = append(warnings, fmt.Sprintf("refinement target #%s not found", target))
+			warnings.addf("refinement target #%s not found", target)
 		}
 	}
 
@@ -462,7 +521,7 @@ func resolvePublication(pub *Publication, elems []rawElement, metas []rawMeta, m
 			pub.PackageModifiedTime = t
 			pub.HasPackageModifiedTime = true
 		} else {
-			warnings = append(warnings, fmt.Sprintf("invalid package modification date %q", packageModified))
+			warnings.addf("invalid package modification date %q", packageModified)
 		}
 	}
 
@@ -517,7 +576,7 @@ func resolvePublication(pub *Publication, elems []rawElement, metas []rawMeta, m
 					if err == nil && n > 0 {
 						title.DisplaySeq = n
 					} else {
-						warnings = append(warnings, fmt.Sprintf("invalid display sequence %q for title %q", r.Value, text))
+						warnings.addf("invalid display sequence %q for title %q", r.Value, text)
 					}
 				}
 			case "alternate-script":
@@ -606,7 +665,7 @@ func resolvePublication(pub *Publication, elems []rawElement, metas []rawMeta, m
 			}
 		}
 		if !ok {
-			warnings = append(warnings, fmt.Sprintf("unrecognized date %q", original))
+			warnings.addf("unrecognized date %q", original)
 		}
 		pub.Dates = append(pub.Dates, date)
 	}
@@ -652,12 +711,15 @@ func resolvePublication(pub *Publication, elems []rawElement, metas []rawMeta, m
 		pub.Identifiers = append(pub.Identifiers, identifier)
 	}
 	if identifierCount > 0 && pub.UniqueIdentifier != "" && !primaryMatched {
-		warnings = append(warnings, fmt.Sprintf("unique-identifier %q does not match any identifier", pub.UniqueIdentifier))
+		warnings.addf("unique-identifier %q does not match any identifier", pub.UniqueIdentifier)
 	}
 	pub.WorkReferences = workRefs
 
-	// EPUB 3 collections resolved by refinement target.
+	// EPUB 3 collections resolved by refinement target. Group memberships by
+	// normalized (name, type) so each group emits at most one conflict warning.
 	var epub3Series []Series
+	groupIndexes := make(map[seriesGroupKey]int)
+	var seriesGroups []seriesGroupState
 	for _, c := range collections {
 		name := strings.TrimSpace(c.Name)
 		if name == "" {
@@ -681,18 +743,32 @@ func resolvePublication(pub *Publication, elems []rawElement, metas []rawMeta, m
 				membership.Position = position
 				membership.HasPosition = true
 			} else {
-				warnings = append(warnings, fmt.Sprintf("invalid series position %q for %q", membership.PositionRaw, name))
+				warnings.addf("invalid series position %q for %q", membership.PositionRaw, name)
 			}
 		}
 		epub3Series = append(epub3Series, membership)
+
+		key := normalizedSeriesGroup(membership.Name, membership.Type)
+		index, exists := groupIndexes[key]
+		if !exists {
+			index = len(seriesGroups)
+			groupIndexes[key] = index
+			seriesGroups = append(seriesGroups, seriesGroupState{name: membership.Name})
+		}
+		group := &seriesGroups[index]
+		if !membership.HasPosition {
+			continue
+		}
+		if !group.hasPosition {
+			group.hasPosition = true
+			group.firstPosition = membership.Position
+		} else if group.firstPosition != membership.Position {
+			group.conflict = true
+		}
 	}
-	for i := 0; i < len(epub3Series); i++ {
-		for j := i + 1; j < len(epub3Series); j++ {
-			a, b := epub3Series[i], epub3Series[j]
-			if strings.EqualFold(a.Name, b.Name) && strings.EqualFold(a.Type, b.Type) &&
-				a.HasPosition && b.HasPosition && a.Position != b.Position {
-				warnings = append(warnings, fmt.Sprintf("conflicting series positions for %q", a.Name))
-			}
+	for _, group := range seriesGroups {
+		if group.conflict {
+			warnings.addf("conflicting series positions for %q", group.name)
 		}
 	}
 
@@ -704,7 +780,7 @@ func resolvePublication(pub *Publication, elems []rawElement, metas []rawMeta, m
 				calibre.Position = position
 				calibre.HasPosition = true
 			} else {
-				warnings = append(warnings, fmt.Sprintf("invalid series position %q for %q", calibre.PositionRaw, calibre.Name))
+				warnings.addf("invalid series position %q for %q", calibre.PositionRaw, calibre.Name)
 			}
 		}
 		if len(epub3Series) == 0 {
@@ -722,8 +798,8 @@ func resolvePublication(pub *Publication, elems []rawElement, metas []rawMeta, m
 				// the series membership without replacing them.
 				series = append(series, calibre)
 			} else if calibreSeriesConflicts(epub3Series, calibre) {
-				warnings = append(warnings, fmt.Sprintf("conflicting series metadata: EPUB 3 %s vs Calibre %s",
-					describeSeriesList(epub3Series), describeSeries(calibre)))
+				warnings.addf("conflicting series metadata: EPUB 3 %s vs Calibre %s",
+					describeSeriesList(epub3Series), describeSeries(calibre))
 			}
 		}
 	}
@@ -749,7 +825,7 @@ func resolvePublication(pub *Publication, elems []rawElement, metas []rawMeta, m
 				cover = &Cover{ID: item.ID, Path: item.Resolved, Href: item.Href, MediaType: item.MediaType, Source: "epub2-cover-id"}
 			}
 		} else {
-			warnings = append(warnings, fmt.Sprintf("cover metadata references unknown manifest item %q", coverID))
+			warnings.addf("cover metadata references unknown manifest item %q", coverID)
 		}
 	}
 	if cover == nil {
@@ -760,7 +836,7 @@ func resolvePublication(pub *Publication, elems []rawElement, metas []rawMeta, m
 			resolved, ok := resolveHref(packageDir, ref.Href)
 			if !ok {
 				if ref.Href != "" {
-					warnings = append(warnings, fmt.Sprintf("unsafe guide cover path %q", ref.Href))
+					warnings.addf("unsafe guide cover path %q", ref.Href)
 				}
 				continue
 			}
@@ -782,7 +858,7 @@ func resolvePublication(pub *Publication, elems []rawElement, metas []rawMeta, m
 	}
 	pub.Cover = cover
 
-	return warnings
+	return warnings.list()
 }
 
 func firstNonEmpty(values ...string) string {

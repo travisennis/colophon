@@ -18,6 +18,8 @@ const (
 	MaxArchiveEntries = 4096
 	// MaxMetadataBytes bounds each XML metadata document read from an archive.
 	MaxMetadataBytes = 2 << 20
+	// MaxWarnings bounds the recoverable warnings reported for one book.
+	MaxWarnings = 100
 
 	containerPath = "META-INF/container.xml"
 	packageMedia  = "application/oebps-package+xml"
@@ -56,7 +58,24 @@ func Read(r io.ReaderAt, size int64) (Publication, []string, error) {
 		return Publication{}, nil, err
 	}
 	warnings = append(warnings, packageWarnings...)
-	return pub, warnings, nil
+	return pub, limitWarnings(warnings), nil
+}
+
+const omittedWarningsMessage = "additional warnings omitted"
+
+// limitWarnings enforces MaxWarnings on a merged warning list while preserving
+// a visible indication that warnings were dropped.
+func limitWarnings(warnings []string) []string {
+	if len(warnings) <= MaxWarnings {
+		return warnings
+	}
+	if MaxWarnings <= 1 {
+		return []string{omittedWarningsMessage}
+	}
+	limited := make([]string, 0, MaxWarnings)
+	limited = append(limited, warnings[:MaxWarnings-1]...)
+	limited = append(limited, omittedWarningsMessage)
+	return limited
 }
 
 // readEntry reads a single named metadata entry with size and path checks.

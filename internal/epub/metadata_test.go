@@ -2,6 +2,7 @@ package epub_test
 
 import (
 	"bytes"
+	"fmt"
 	"sort"
 	"strings"
 	"testing"
@@ -463,6 +464,95 @@ func TestSeriesMembershipsPositionsAndConflicts(t *testing.T) {
 			t.Fatalf("warnings = %v", warnings)
 		}
 	})
+}
+
+func TestSeriesConflictWarningsAreGrouped(t *testing.T) {
+	const membershipCount = 2000
+	names := []string{"Saga", "saga", " SAGA "}
+	types := []string{"series", "SERIES", ""}
+	series := make([]epubtest.SeriesSpec, 0, membershipCount)
+	for i := 0; i < membershipCount; i++ {
+		position := "1"
+		if i%2 == 1 {
+			position = "2"
+		}
+		series = append(series, epubtest.SeriesSpec{
+			Name:     names[i%len(names)],
+			Type:     types[i%len(types)],
+			Position: position,
+		})
+	}
+
+	pub, warnings := readBook(t, epubtest.Book{
+		Title:  "Grouped Conflicts",
+		Series: series,
+	})
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "conflicting series positions for \"Saga\"") {
+		t.Fatalf("warnings = %v", warnings)
+	}
+	if len(pub.Series) != membershipCount {
+		t.Fatalf("series count = %d, want %d", len(pub.Series), membershipCount)
+	}
+}
+
+func TestSeriesConflictGroupSeparatesTypes(t *testing.T) {
+	pub, warnings := readBook(t, epubtest.Book{
+		Title: "Separate Types",
+		Series: []epubtest.SeriesSpec{
+			{Name: "Saga", Type: "series", Position: "1"},
+			{Name: "saga", Type: "set", Position: "2"},
+		},
+	})
+	if len(warnings) != 0 {
+		t.Fatalf("warnings = %v", warnings)
+	}
+	if len(pub.Series) != 2 {
+		t.Fatalf("series = %+v", pub.Series)
+	}
+}
+
+func TestSeriesConflictGroupUsesUnicodeCaseFolding(t *testing.T) {
+	_, warnings := readBook(t, epubtest.Book{
+		Title: "Folded Series",
+		Series: []epubtest.SeriesSpec{
+			{Name: "Straße", Type: "series", Position: "1"},
+			{Name: "STRASSE", Type: "SERIES", Position: "2"},
+		},
+	})
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "conflicting series positions") {
+		t.Fatalf("warnings = %v", warnings)
+	}
+}
+
+func TestSeriesConflictWarningsRespectPerBookCap(t *testing.T) {
+	const groupCount = epub.MaxWarnings + 25
+	series := make([]epubtest.SeriesSpec, 0, groupCount*2)
+	for i := 0; i < groupCount; i++ {
+		name := fmt.Sprintf("Series %03d", i)
+		series = append(series,
+			epubtest.SeriesSpec{Name: name, Type: "series", Position: "1"},
+			epubtest.SeriesSpec{Name: name, Type: "series", Position: "2"},
+		)
+	}
+
+	pub, warnings := readBook(t, epubtest.Book{
+		Title:  "Capped Conflicts",
+		Series: series,
+	})
+	if len(warnings) != epub.MaxWarnings {
+		t.Fatalf("warnings = %d, want cap %d", len(warnings), epub.MaxWarnings)
+	}
+	for i, warning := range warnings[:len(warnings)-1] {
+		if !strings.Contains(warning, "conflicting series positions") {
+			t.Fatalf("warning %d = %q", i, warning)
+		}
+	}
+	if !strings.Contains(warnings[len(warnings)-1], "omitted") {
+		t.Fatalf("last warning = %q", warnings[len(warnings)-1])
+	}
+	if len(pub.Series) != groupCount*2 {
+		t.Fatalf("series count = %d, want %d", len(pub.Series), groupCount*2)
+	}
 }
 
 func TestCoverPrecedence(t *testing.T) {
