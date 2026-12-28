@@ -95,3 +95,36 @@ func TestRatingsWithoutHistory(t *testing.T) {
 		t.Fatal("rating implied a completion or opened a disabled source")
 	}
 }
+
+func TestReadingSourcesAcceptUppercaseShortlistExtension(t *testing.T) {
+	dir, cache, state := t.TempDir(), t.TempDir(), t.TempDir()
+	writeInternalBook(t, dir, "north.EPUB", epubtest.Book{Title: "North", Creators: []string{"Author"}})
+	writeInternalBook(t, dir, "south.epub", epubtest.Book{Title: "South", Creators: []string{"Author"}})
+	putFile(t, filepath.Join(state, "history"), "title,author,publication_year,isbn,date_read\nSeptentrion,Author,,,2/1/2002\n")
+	putFile(t, filepath.Join(state, "set-aside"), "title,author,isbn,date_stopped,reason\nSouth,Author,,3/1/2004,private\n")
+	putFile(t, filepath.Join(state, "shortlist"), "filename,note\nnorth.EPUB,keep\nsouth.EPUB,must not match\n")
+	putFile(t, filepath.Join(state, "ratings"), "title,author,rating,rated_on\nNorth,Author,5,4/1/2005\n")
+	putFile(t, filepath.Join(state, "aliases"), `[{"evidence":"Reviewed title","reviewed_on":"2026-12-27","left":{"title":"Septentrion","author":"Author"},"right":{"title":"North","author":"Author"}}]`)
+	cfg := filepath.Join(state, "config.json")
+	putFile(t, cfg, `{"historyCSV":"history","setAsideCSV":"set-aside","shortlistCSV":"shortlist","ratingsCSV":"ratings","aliasesJSON":"aliases","exposeReading":"shortlist,read,set-aside,history,ratings"}`)
+
+	l, err := Open(dir, WithCacheDir(cache), WithConfigFile(cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	if !l.HasReading() || !slices.Equal(l.ReadingShelves(), []Shelf{Shortlist, Read, SetAside, History}) {
+		t.Fatalf("reading shelves = %v, hasReading = %v", l.ReadingShelves(), l.HasReading())
+	}
+	byName := map[string]Publication{}
+	for _, p := range l.List() {
+		byName[p.Filename] = p
+	}
+	north, south := byName["north.EPUB"].Reading, byName["south.epub"].Reading
+	if north == nil || !north.Shortlisted || north.Status != Read || !slices.Equal(north.Dates, []string{"2002-02-01"}) || north.Rating != 5 || north.Stopped {
+		t.Fatalf("north reading = %+v", north)
+	}
+	if south == nil || south.Shortlisted || south.Status != "" || len(south.Dates) != 0 || south.Rating != 0 || !south.Stopped {
+		t.Fatalf("south reading = %+v", south)
+	}
+}

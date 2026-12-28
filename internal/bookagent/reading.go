@@ -5,6 +5,7 @@ import (
 	"encoding/csv"
 	"errors"
 	"io"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -86,7 +87,7 @@ func (r *Records) Parse(kind string, data []byte) error {
 		}
 		if kind == "shortlist" {
 			name := get("filename")
-			if !strings.HasSuffix(name, ".epub") || strings.ContainsAny(name, "/\\") || seen[name] {
+			if !strings.EqualFold(filepath.Ext(name), ".epub") || strings.ContainsAny(name, "/\\") || seen[name] {
 				return errReading
 			}
 			seen[strings.Clone(name)] = true

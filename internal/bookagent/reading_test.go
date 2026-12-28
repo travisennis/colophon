@@ -2,6 +2,43 @@ package bookagent
 
 import "testing"
 
+func TestShortlistExtensionIsCaseInsensitive(t *testing.T) {
+	for _, filename := range []string{"Book.epub", "Book.EPUB", "Book.ePub", "Book.EpUb"} {
+		var r Records
+		if err := r.Parse("shortlist", []byte("filename,note\n"+filename+",note\n")); err != nil {
+			t.Fatalf("Parse rejected %q: %v", filename, err)
+		}
+		if !r.Shortlist[filename] {
+			t.Fatalf("shortlist missing exact filename %q: %v", filename, r.Shortlist)
+		}
+		for existing := range r.Shortlist {
+			if existing != filename {
+				t.Fatalf("shortlist changed filename %q to %q", filename, existing)
+			}
+		}
+	}
+	var r Records
+	if err := r.Parse("shortlist", []byte("filename,note\nBook.EPUB,upper\n")); err != nil {
+		t.Fatal(err)
+	}
+	if !r.Shortlist["Book.EPUB"] || r.Shortlist["Book.epub"] || r.Shortlist["book.EPUB"] {
+		t.Fatalf("shortlist lookup is not exact and case-sensitive: %v", r.Shortlist)
+	}
+}
+
+func TestShortlistRejectsInvalidNames(t *testing.T) {
+	for _, filename := range []string{"", "Book", "Book.txt", "Book.epub.txt", "Book.", "dir/Book.EPUB", "dir\\Book.EPUB"} {
+		var r Records
+		data := "filename,note\n" + filename + ",note\n"
+		if err := r.Parse("shortlist", []byte(data)); err == nil {
+			t.Fatalf("Parse accepted invalid shortlist filename %q", filename)
+		}
+		if r.Shortlist != nil {
+			t.Fatalf("failed parse retained shortlist for %q", filename)
+		}
+	}
+}
+
 func TestReadingFormats(t *testing.T) {
 	var r Records
 	for kind, data := range map[string]string{
