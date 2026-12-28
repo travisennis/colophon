@@ -233,6 +233,79 @@ func TestCacheStoresNormalizedTablesAndTransactionalGenerations(t *testing.T) {
 	}
 }
 
+func TestCacheMissingManagedTableRebuilds(t *testing.T) {
+	for _, table := range managedCacheTables {
+		t.Run(table, func(t *testing.T) {
+			dir := t.TempDir()
+			cacheBase := filepath.Join(t.TempDir(), "cache")
+			t1 := time.Date(2024, 12, 5, 0, 0, 0, 0, time.UTC)
+			now := t1
+			writeInternalBook(t, dir, "book.epub", epubtest.Book{Title: "Recovered"})
+
+			first, err := Open(dir, WithCacheDir(cacheBase), WithClock(func() time.Time { return now }))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := first.Close(); err != nil {
+				t.Fatal(err)
+			}
+
+			db := openTestDB(t, dir, cacheBase)
+			if _, err := db.Exec(fmt.Sprintf("DROP TABLE %q", table)); err != nil {
+				t.Fatalf("drop %s: %v", table, err)
+			}
+			var userVersion int
+			if err := db.QueryRow("PRAGMA user_version").Scan(&userVersion); err != nil {
+				t.Fatal(err)
+			}
+			if userVersion != cacheSchemaVersion {
+				t.Fatalf("user_version after dropping %s = %d, want %d", table, userVersion, cacheSchemaVersion)
+			}
+			if err := db.Close(); err != nil {
+				t.Fatal(err)
+			}
+
+			now = t1.Add(100 * time.Millisecond)
+			rebuilt, err := Open(dir, WithCacheDir(cacheBase), WithClock(func() time.Time { return now }))
+			if err != nil {
+				t.Fatalf("open after dropping %s: %v", table, err)
+			}
+			if opens := rebuilt.SourceOpens(); opens != 1 {
+				t.Fatalf("rebuilt source opens = %d, want 1", opens)
+			}
+			if !rebuilt.CatalogUpdated().Equal(now) {
+				t.Fatalf("rebuilt CatalogUpdated = %v, want %v", rebuilt.CatalogUpdated(), now)
+			}
+			books := rebuilt.List()
+			if len(books) != 1 || books[0].Title != "Recovered" || books[0].ID == "" {
+				t.Fatalf("books after rebuild = %+v", books)
+			}
+			if src, err := rebuilt.OpenSource(books[0].ID); err != nil {
+				t.Fatalf("OpenSource after rebuild: %v", err)
+			} else if err := src.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := rebuilt.Close(); err != nil {
+				t.Fatal(err)
+			}
+
+			warm, err := Open(dir, WithCacheDir(cacheBase), WithClock(func() time.Time { return now }))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if opens := warm.SourceOpens(); opens != 0 {
+				t.Fatalf("warm source opens after rebuild = %d, want 0", opens)
+			}
+			if !warm.CatalogUpdated().Equal(now) {
+				t.Fatalf("warm CatalogUpdated = %v, want %v", warm.CatalogUpdated(), now)
+			}
+			if err := warm.Close(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestCacheRejectsDuplicatePublicIDsBeforePublishing(t *testing.T) {
 	dir := t.TempDir()
 	cacheBase := filepath.Join(t.TempDir(), "cache")

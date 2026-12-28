@@ -315,6 +315,34 @@ var schemaStatements = []string{
 	`CREATE INDEX subjects_value ON subjects(generation, value)`,
 }
 
+// managedCacheTables lists every table required by the cache schema.
+var managedCacheTables = []string{
+	"cache_meta",
+	"generations",
+	"catalog_state",
+	"editions",
+	"sources",
+	"titles",
+	"title_alternate_scripts",
+	"people",
+	"person_alternate_names",
+	"dates",
+	"publication_dates",
+	"identifiers",
+	"series",
+	"covers",
+	"creators",
+	"contributors",
+	"work_references",
+	"publishers",
+	"languages",
+	"rights",
+	"subjects",
+	"descriptions",
+	"warnings",
+	"search_lists",
+}
+
 // Only confirmed corruption or incompatible metadata warrants discarding
 // a generation. Leave the cache alone on I/O errors and lock contention.
 func canRebuildCache(err error) bool {
@@ -421,11 +449,11 @@ func (s *cacheStore) ensureSchema() error {
 	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	var tables int
-	if err := s.db.QueryRow("SELECT count(*) FROM sqlite_master WHERE type = 'table'").Scan(&tables); err != nil {
+	tables, err := s.cacheTables()
+	if err != nil {
 		return err
 	}
-	if tables == 0 {
+	if len(tables) == 0 {
 		if version != 0 {
 			return invalidCache("cache declares schema version %d without tables", version)
 		}
@@ -433,6 +461,11 @@ func (s *cacheStore) ensureSchema() error {
 	}
 	if version != cacheSchemaVersion {
 		return invalidCache("cache schema version %d, want %d", version, cacheSchemaVersion)
+	}
+	for _, table := range managedCacheTables {
+		if !tables[table] {
+			return invalidCache("cache is missing managed table %q", table)
+		}
 	}
 	var schemaValue, extractorValue string
 	if err := s.db.QueryRow("SELECT meta_value FROM cache_meta WHERE meta_key = 'schema_version'").Scan(&schemaValue); err != nil {
@@ -448,6 +481,26 @@ func (s *cacheStore) ensureSchema() error {
 		return invalidCache("cache extractor version %q, want %d", extractorValue, extractorVersion)
 	}
 	return nil
+}
+
+func (s *cacheStore) cacheTables() (map[string]bool, error) {
+	rows, err := s.db.Query("SELECT name FROM sqlite_master WHERE type = 'table'")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	tables := make(map[string]bool, len(managedCacheTables))
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		tables[name] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return tables, nil
 }
 
 func (s *cacheStore) createSchema() error {
