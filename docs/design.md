@@ -49,7 +49,7 @@ Follow [EPUB 3.3](https://www.w3.org/TR/epub-33/) and handle EPUB 2 legacy metad
 | Dates | Preserve original text and year, month or day precision. For book-agent, dc:date means first publication, including its omnibus convention. For arbitrary EPUBs label it publication date. Keep package modification, observed addition, filesystem change and indexing time separate. |
 | Identifiers | Retain all identifiers, schemes, primary package identifier and work references. Distinguish edition from work. Never merge books solely by title or ISBN. |
 | Series | Resolve EPUB 3 collection-type and group-position by refinement target. Accept Calibre pairs as fallback. Keep multiple memberships, distinguish sets, report conflicts. Sort decimal positions numerically and leave blanks unnumbered. |
-| Other | Preserve publisher, languages, rights, subjects and description with provenance. Render untrusted markup as plain text. Prefer declared EPUB 3 cover-image, then EPUB 2 cover ID, then a supported guide reference. |
+| Other | Preserve publisher, languages, rights, subjects and description with provenance. Render untrusted markup as plain text. Prefer declared EPUB 3 cover-image, then EPUB 2 cover ID, then a supported guide reference; carry the ordered candidates so the first usable cover wins. Decode container, package and cover-page XML from UTF-8, UTF-16 or a declared prolog encoding. |
 
 Report missing fields and malformed packages per book. Use a marked filename fallback only when no usable title exists. Preserve dates like 1895 without manufacturing January 1. Atom updated is the entry's actual change timestamp. Emit bibliographic date separately with its precision. Omit optional Atom published when no reliable full timestamp exists.
 

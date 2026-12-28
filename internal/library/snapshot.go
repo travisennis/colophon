@@ -732,12 +732,22 @@ func inspectCandidateWithHook(ctx context.Context, root *os.Root, name string, o
 		return candidate{}, nil, err
 	}
 
-	if pub.Cover != nil {
-		if _, err := epub.CoverData(f, size, *pub.Cover); err != nil {
-			warnings = append(warnings, "invalid, unsupported or oversized cover")
-			pub.Cover = nil
+	candidates := pub.CoverCandidates
+	if len(candidates) == 0 && pub.Cover != nil {
+		candidates = []epub.Cover{*pub.Cover}
+	}
+	pub.Cover = nil
+	for _, candidate := range candidates {
+		if _, err := epub.CoverData(f, size, candidate); err == nil {
+			selected := candidate
+			pub.Cover = &selected
+			break
 		}
 	}
+	if len(candidates) > 0 && pub.Cover == nil {
+		warnings = append(warnings, "invalid, unsupported or oversized cover")
+	}
+	pub.CoverCandidates = nil
 	after, err := f.Stat()
 	if err != nil {
 		return candidate{}, nil, err

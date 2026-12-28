@@ -223,6 +223,7 @@ type Publication struct {
 	Subjects          []string
 	Descriptions      []string
 	Cover             *Cover
+	CoverCandidates   []Cover // safe candidates in preference order; Cover is the first
 
 	TitleSort              string
 	PackageVersion         string

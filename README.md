@@ -145,7 +145,7 @@ Save changes by atomic file replacement. Colophon checks the enabled files toget
 
 Follow the OPDS image links on a book to fetch `/books/{id}/thumbnail` (160 pixels) or `/books/{id}/cover` (720 pixels). These are maximum lengths of the longer edge. Both JPEGs preserve proportions, leave smaller images at their original dimensions and flatten transparency onto white. Each URL supports GET, HEAD and its own ETag.
 
-Colophon reads JPEG, PNG, GIF and WebP covers. A guide page may point to one local raster image via an XHTML `img` or SVG `image` element. Colophon never fetches remote images or renders arbitrary SVG artwork. Each source image must be at most 16 MiB after ZIP decompression, 8192 pixels per edge and 16 million pixels in total.
+Colophon reads JPEG, PNG, GIF and WebP covers. XHTML, HTML and SVG cover pages may point to one archive-local raster image via an `img` or SVG `image` element; media types are matched case-insensitively and non-XML HTML markup is parsed tolerantly. Cover selection tries the declared EPUB 3 `cover-image`, EPUB 2 cover ID and supported guide references in order until one is usable. Colophon never fetches remote images or renders arbitrary SVG artwork. Each source image must be at most 16 MiB after ZIP decompression, 8192 pixels per edge and 16 million pixels in total.
 
 The scan checks the header. The first image request decodes the original and caches both sizes. One decode runs at a time. Known broken covers are omitted from feeds, and the original EPUB stays downloadable. A damaged image that passes the header check can return 404 on first use. Colophon then hides its links for the rest of the process.
 
@@ -208,7 +208,8 @@ At startup the server resolves `META-INF/container.xml`, reads the declared pack
 - dates retain original text and year, month, day or full-timestamp precision, while package modification and filesystem modification remain separate fields;
 - EPUB 3 collection memberships resolve `collection-type` and `group-position` by refinement target, with Calibre pairs as fallback, numeric decimal positions, blank unnumbered memberships and conflict warnings;
 - publisher, multiple languages, rights, subjects and plain-text descriptions are retained;
-- cover references prefer a declared EPUB 3 `cover-image`, then the EPUB 2 cover ID, then a supported guide cover;
+- cover references prefer a declared EPUB 3 `cover-image`, then the EPUB 2 cover ID, then a supported guide cover, trying later candidates if an earlier cover is unusable;
+- container, package and cover-page XML accept UTF-8, UTF-16 with or without a BOM, and encodings declared in the XML prolog, while unknown or malformed encodings fail cleanly;
 - multiple renditions and malformed refinements produce per-book warnings; a missing title uses a marked filename fallback.
 
 Acquisition entries emit bibliographic date as Dublin Core `dcterms:issued` at its declared precision, and omit Atom `published` unless a reliable full timestamp exists. Entry content includes contributors and series for clients ignoring extension elements. A book without creators keeps the `by unknown author` fallback.

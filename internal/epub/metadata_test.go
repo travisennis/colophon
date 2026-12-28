@@ -561,6 +561,17 @@ func TestCoverPrecedence(t *testing.T) {
 		{ID: "meta-cover", Path: "images/meta-cover.jpg", Method: "meta"},
 		{Path: "cover.xhtml", MediaType: "application/xhtml+xml", Method: "guide"},
 	}
+	assertSources := func(t *testing.T, covers []epub.Cover, want ...string) {
+		t.Helper()
+		if len(covers) != len(want) {
+			t.Fatalf("covers = %+v, want sources %v", covers, want)
+		}
+		for i, source := range want {
+			if covers[i].Source != source {
+				t.Fatalf("cover candidate %d = %+v, want source %q", i, covers[i], source)
+			}
+		}
+	}
 	pub, warnings := readBook(t, epubtest.Book{Title: "Covers", Covers: all})
 	if len(warnings) != 0 {
 		t.Fatalf("warnings = %v", warnings)
@@ -569,6 +580,7 @@ func TestCoverPrecedence(t *testing.T) {
 		pub.Cover.MediaType != "image/jpeg" || pub.Cover.ID != "cover-image" {
 		t.Fatalf("cover = %+v", pub.Cover)
 	}
+	assertSources(t, pub.CoverCandidates, "epub3-cover-image", "epub2-cover-id", "guide-cover")
 
 	pub, warnings = readBook(t, epubtest.Book{Title: "Meta Cover", Covers: all[1:]})
 	if len(warnings) != 0 {
@@ -577,6 +589,7 @@ func TestCoverPrecedence(t *testing.T) {
 	if pub.Cover == nil || pub.Cover.Source != "epub2-cover-id" || pub.Cover.Path != "OEBPS/images/meta-cover.jpg" {
 		t.Fatalf("meta cover = %+v", pub.Cover)
 	}
+	assertSources(t, pub.CoverCandidates, "epub2-cover-id", "guide-cover")
 
 	pub, warnings = readBook(t, epubtest.Book{Title: "Guide Cover", Covers: all[2:]})
 	if len(warnings) != 0 {
@@ -586,13 +599,14 @@ func TestCoverPrecedence(t *testing.T) {
 		pub.Cover.MediaType != "application/xhtml+xml" {
 		t.Fatalf("guide cover = %+v", pub.Cover)
 	}
+	assertSources(t, pub.CoverCandidates, "guide-cover")
 
 	pub, warnings = readBook(t, epubtest.Book{Title: "No Cover"})
 	if len(warnings) != 0 {
 		t.Fatalf("warnings = %v", warnings)
 	}
-	if pub.Cover != nil {
-		t.Fatalf("cover = %+v, want nil", pub.Cover)
+	if pub.Cover != nil || len(pub.CoverCandidates) != 0 {
+		t.Fatalf("cover = %+v, candidates = %+v, want both nil", pub.Cover, pub.CoverCandidates)
 	}
 }
 

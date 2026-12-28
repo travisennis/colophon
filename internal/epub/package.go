@@ -1,7 +1,6 @@
 package epub
 
 import (
-	"bytes"
 	"encoding/xml"
 	"fmt"
 	"io"
@@ -131,7 +130,10 @@ func (w *warningSet) list() []string {
 }
 
 func parsePackage(data []byte, packagePath string) (Publication, []string, error) {
-	dec := xml.NewDecoder(bytes.NewReader(data))
+	dec, err := newXMLDecoder(data)
+	if err != nil {
+		return Publication{}, nil, fmt.Errorf("parse package document: %w", err)
+	}
 	dec.Strict = true
 
 	var pub Publication
@@ -806,57 +808,55 @@ func resolvePublication(pub *Publication, elems []rawElement, metas []rawMeta, m
 	pub.Series = series
 
 	// Cover selection precedence: EPUB 3 cover-image, EPUB 2 cover ID,
-	// supported guide reference.
-	var cover *Cover
+	// supported guide reference. Keep every safe candidate so the scanner
+	// can fall through when an earlier candidate is unusable.
+	var covers []Cover
 	for _, item := range manifest {
-		if !hasProperty(item.Properties, "cover-image") {
+		if !hasProperty(item.Properties, "cover-image") || !item.Safe {
 			continue
 		}
-		if !item.Safe {
-			continue
-		}
-		cover = &Cover{ID: item.ID, Path: item.Resolved, Href: item.Href, MediaType: item.MediaType, Source: "epub3-cover-image"}
-		break
+		covers = append(covers, Cover{ID: item.ID, Path: item.Resolved, Href: item.Href, MediaType: item.MediaType, Source: "epub3-cover-image"})
 	}
-	if cover == nil && coverID != "" {
+	if coverID != "" {
 		if i, ok := manifestIndex[coverID]; ok {
 			item := manifest[i]
 			if item.Safe {
-				cover = &Cover{ID: item.ID, Path: item.Resolved, Href: item.Href, MediaType: item.MediaType, Source: "epub2-cover-id"}
+				covers = append(covers, Cover{ID: item.ID, Path: item.Resolved, Href: item.Href, MediaType: item.MediaType, Source: "epub2-cover-id"})
 			}
 		} else {
 			warnings.addf("cover metadata references unknown manifest item %q", coverID)
 		}
 	}
-	if cover == nil {
-		for _, ref := range guide {
-			if !isSupportedCoverGuide(ref.Type) {
-				continue
-			}
-			resolved, ok := resolveHref(packageDir, ref.Href)
-			if !ok {
-				if ref.Href != "" {
-					warnings.addf("unsafe guide cover path %q", ref.Href)
-				}
-				continue
-			}
-			mediaType := ""
-			id := ""
-			for _, item := range manifest {
-				if item.Safe && item.Resolved == resolved {
-					mediaType = item.MediaType
-					id = item.ID
-					break
-				}
-			}
-			if mediaType == "" {
-				mediaType = mediaTypeForPath(resolved)
-			}
-			cover = &Cover{ID: id, Path: resolved, Href: ref.Href, MediaType: mediaType, Source: "guide-cover"}
-			break
+	for _, ref := range guide {
+		if !isSupportedCoverGuide(ref.Type) {
+			continue
 		}
+		resolved, ok := resolveHref(packageDir, ref.Href)
+		if !ok {
+			if ref.Href != "" {
+				warnings.addf("unsafe guide cover path %q", ref.Href)
+			}
+			continue
+		}
+		mediaType := ""
+		id := ""
+		for _, item := range manifest {
+			if item.Safe && item.Resolved == resolved {
+				mediaType = item.MediaType
+				id = item.ID
+				break
+			}
+		}
+		if mediaType == "" {
+			mediaType = mediaTypeForPath(resolved)
+		}
+		covers = append(covers, Cover{ID: id, Path: resolved, Href: ref.Href, MediaType: mediaType, Source: "guide-cover"})
 	}
-	pub.Cover = cover
+	if len(covers) > 0 {
+		first := covers[0]
+		pub.Cover = &first
+		pub.CoverCandidates = covers
+	}
 
 	return warnings.list()
 }
@@ -954,7 +954,7 @@ func mediaTypeForPath(p string) string {
 		return "image/webp"
 	case ".svg":
 		return "image/svg+xml"
-	case ".xhtml", ".html":
+	case ".xhtml", ".html", ".htm":
 		return "application/xhtml+xml"
 	default:
 		return ""

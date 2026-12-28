@@ -6,7 +6,6 @@ package epub
 
 import (
 	"archive/zip"
-	"encoding/xml"
 	"fmt"
 	"io"
 	"path"
@@ -150,8 +149,12 @@ type containerDocument struct {
 }
 
 func parseContainer(data []byte) (string, []string, error) {
+	dec, err := newXMLDecoder(data)
+	if err != nil {
+		return "", nil, fmt.Errorf("parse %s: %w", containerPath, err)
+	}
 	var doc containerDocument
-	if err := xml.Unmarshal(data, &doc); err != nil {
+	if err := dec.Decode(&doc); err != nil {
 		return "", nil, fmt.Errorf("parse %s: %w", containerPath, err)
 	}
 	packagePath := ""
