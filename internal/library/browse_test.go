@@ -1,6 +1,9 @@
 package library_test
 
 import (
+	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -129,6 +132,89 @@ func TestUnifiedSortKeys(t *testing.T) {
 			t.Fatalf("%s group sort = %+v, err = %v", shelf, page.Groups, err)
 		}
 	}
+}
+
+func publishedTitles(t *testing.T, lib *library.Library, reverse bool) []string {
+	t.Helper()
+	page, err := lib.Browse(library.Query{Shelf: library.Books, Sort: "published", Page: 1, Limit: library.MaxLimit, Reverse: reverse})
+	if err != nil {
+		t.Fatalf("browse published reverse=%v: %v", reverse, err)
+	}
+	titles := make([]string, len(page.Books))
+	for i, book := range page.Books {
+		titles[i] = book.Title
+	}
+	return titles
+}
+
+func checkPublishedOrder(t *testing.T, lib *library.Library, forward []string) {
+	t.Helper()
+	if got := publishedTitles(t, lib, false); !slices.Equal(got, forward) {
+		t.Fatalf("published order = %q, want %q", got, forward)
+	}
+	reverse := append([]string(nil), forward[:len(forward)-1]...)
+	slices.Reverse(reverse)
+	reverse = append(reverse, forward[len(forward)-1])
+	if got := publishedTitles(t, lib, true); !slices.Equal(got, reverse) {
+		t.Fatalf("reversed published order = %q, want %q", got, reverse)
+	}
+}
+
+func TestPublishedSortOrdersChronologically(t *testing.T) {
+	dir := t.TempDir()
+	tests := []struct{ title, date string }{
+		{"Year 2018", "2018"},
+		{"Year 2019", "2019"},
+		{"Month 2019", "2019-06"},
+		{"Day 2019", "2019-06-15"},
+		{"Day End", "2019-12-31"},
+		{"Offset Plus14", "2020-01-01T00:00:00+14:00"},
+		{"Late UTC", "2019-12-31T23:00:00Z"},
+		{"Fraction Zero", "2020-01-01T00:00:00Z"},
+		{"Fraction Low", "2020-01-01T00:00:00.05Z"},
+		{"Fraction High", "2020-01-01T00:00:00.9Z"},
+		{"Missing", ""},
+	}
+	want := make([]string, len(tests))
+	for i, tc := range tests {
+		want[i] = tc.title
+		book := epubtest.Book{Title: tc.title}
+		if tc.date != "" {
+			book.Dates = []epubtest.DateSpec{{Text: tc.date}}
+		}
+		writeBook(t, dir, tc.title+".epub", book)
+	}
+	checkPublishedOrder(t, openLibrary(t, dir), want)
+}
+
+func TestPublishedSortInterleavesClassificationYears(t *testing.T) {
+	dir, cache, data := t.TempDir(), t.TempDir(), t.TempDir()
+	writeBook(t, dir, "class-0999.epub", epubtest.Book{Title: "Classified 0999", Dates: []epubtest.DateSpec{{Text: "2024"}}})
+	writeBook(t, dir, "unclass-1000.epub", epubtest.Book{Title: "Unclassified 1000", Dates: []epubtest.DateSpec{{Text: "1000-05"}}})
+	writeBook(t, dir, "class-2019.epub", epubtest.Book{Title: "Classified 2019", Dates: []epubtest.DateSpec{{Text: "2022-12-31"}}})
+	writeBook(t, dir, "unclass-2020.epub", epubtest.Book{Title: "Unclassified 2020", Dates: []epubtest.DateSpec{{Text: "2020-06-15"}}})
+	writeBook(t, dir, "class-2021.epub", epubtest.Book{Title: "Classified 2021", Dates: []epubtest.DateSpec{{Text: "2000-01-01"}}})
+	writeBook(t, dir, "undated.epub", epubtest.Book{Title: "Undated"})
+	cfg := filepath.Join(data, "config.json")
+	if err := os.WriteFile(cfg, []byte(`{"libraryCSV":"library.csv"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	table := "filename,kind,genre,form,word_count,length_class,pages_est,pages_print,first_publish_year,series,series_index,ol_work_key,source\n" +
+		"class-0999.epub,,,,,,,,999,,,,\n" +
+		"class-2019.epub,,,,,,,,2019,,,,\n" +
+		"class-2021.epub,,,,,,,,2021,,,,\n"
+	if err := os.WriteFile(filepath.Join(data, "library.csv"), []byte(table), 0600); err != nil {
+		t.Fatal(err)
+	}
+	lib := openLibraryWithCache(t, dir, cache, library.WithConfigFile(cfg))
+	checkPublishedOrder(t, lib, []string{
+		"Classified 0999",
+		"Unclassified 1000",
+		"Classified 2019",
+		"Unclassified 2020",
+		"Classified 2021",
+		"Undated",
+	})
 }
 
 func TestReversibleBookOrders(t *testing.T) {

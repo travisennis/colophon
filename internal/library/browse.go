@@ -194,6 +194,44 @@ type matchRow struct {
 	key      string
 }
 
+// sortableYear pads and offsets years so partial dates, classification
+// years, and UTC-normalized timestamps all compare chronologically.
+const sortKeyYearOffset = 10_000
+
+func sortableYear(year int) string {
+	return fmt.Sprintf("%05d", year+sortKeyYearOffset)
+}
+
+// publicationSortKey returns a chronological key for publication dates and
+// classification years, or "" when the publication date is unknown.
+func publicationSortKey(pub *Publication) string {
+	if c := pub.Classification; c != nil && c.FirstPublishYear > 0 {
+		return sortableYear(c.FirstPublishYear)
+	}
+	d := pub.PublicationDate
+	if d == nil {
+		return ""
+	}
+	if d.HasInstant {
+		t := d.Instant.UTC()
+		return fmt.Sprintf("%s-%02d-%02dT%02d:%02d:%02d.%09dZ",
+			sortableYear(t.Year()), int(t.Month()), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond())
+	}
+	if d.Year <= 0 {
+		return ""
+	}
+	switch d.Precision {
+	case epub.DatePrecisionYear:
+		return sortableYear(d.Year)
+	case epub.DatePrecisionMonth:
+		return fmt.Sprintf("%s-%02d", sortableYear(d.Year), d.Month)
+	case epub.DatePrecisionDay:
+		return fmt.Sprintf("%s-%02d-%02d", sortableYear(d.Year), d.Month, d.Day)
+	default:
+		return ""
+	}
+}
+
 // Browse filters and sorts lightweight references. Only the requested page
 // is copied out; neither navigation nor search opens source files.
 func (l *Library) Browse(q Query) (Page, error) {
@@ -275,11 +313,7 @@ func (l *Library) Browse(q Query) (Page, error) {
 					row.key = fmt.Sprintf("%010d", c.WordCount)
 				}
 			case "published":
-				if c := pub.Classification; c != nil && c.FirstPublishYear > 0 {
-					row.key = fmt.Sprintf("%04d", c.FirstPublishYear)
-				} else if d := pub.PublicationDate; d != nil && d.Year > 0 {
-					row.key = d.Format()
-				}
+				row.key = publicationSortKey(pub)
 			}
 			rows = append(rows, row)
 		}
