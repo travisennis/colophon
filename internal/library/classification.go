@@ -136,14 +136,21 @@ func (s *classifications) apply(base, previous *Library, out io.Writer) *Library
 		}
 	}
 	s.reading.apply(&view)
-	changed := previous == nil || previous.overlayDigest != view.overlayDigest || previous.generation != base.generation
+	overlayChanged := previous != nil && previous.overlayDigest != view.overlayDigest
+	changed := previous == nil || overlayChanged || previous.generation != base.generation
 
+	// Overlay freshness follows the scan clock, never classification or reading
+	// source timestamps. Only a visible projection change advances it.
 	when := base.catalogUpdated
 	if previous != nil && previous.catalogUpdated.After(when) {
 		when = previous.catalogUpdated
 	}
-	if s.accepted != nil && s.accepted.ModTime().After(when) {
-		when = s.accepted.ModTime().UTC()
+	if overlayChanged {
+		var now time.Time
+		if base.config.now != nil {
+			now = base.config.now().UTC()
+		}
+		when = nextChangeTime(when, now)
 	}
 	if previous != nil && changed && !when.After(previous.catalogUpdated) {
 		when = previous.catalogUpdated.Add(time.Nanosecond)

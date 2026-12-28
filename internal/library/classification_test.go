@@ -2,12 +2,16 @@ package library
 
 import (
 	"bytes"
-	"github.com/travisennis/colophon/internal/bookagent"
+	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/travisennis/colophon/internal/bookagent"
 	"github.com/travisennis/colophon/internal/epub"
 	"github.com/travisennis/colophon/internal/epub/epubtest"
 )
@@ -18,6 +22,15 @@ const csvRow = "book.epub,fiction,fantasy; mystery,novel,54000,novel,180,212,199
 func putFile(t *testing.T, path, data string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func replaceFile(t *testing.T, path, data string) {
+	t.Helper()
+	tmp := path + ".new"
+	putFile(t, tmp, data)
+	if err := os.Rename(tmp, path); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -108,5 +121,162 @@ func TestBlankClassificationPreservesEPUB(t *testing.T) {
 	p := Publication{Series: []epub.Series{{Name: "Orbit", Position: 8, HasPosition: true}}, Classification: &c}
 	if p.ShelfSeries()[0].Position != 8 || len(p.Conflicts()) > 0 {
 		t.Fatal("empty cells replaced EPUB data")
+	}
+}
+
+func TestOverlayTimestampsFollowScanClock(t *testing.T) {
+	dir := t.TempDir()
+	cfg, csv := filepath.Join(dir, "config.json"), filepath.Join(dir, "table.csv")
+	putFile(t, cfg, `{"libraryCSV":"table.csv"}`)
+	putFile(t, csv, csvHeader+csvRow)
+	scan := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	future := time.Date(2035, 1, 1, 0, 0, 0, 0, time.UTC)
+	stale := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+	now := scan
+	base := &Library{
+		books:          []entry{{pub: Publication{Filename: "book.epub", ID: "edition"}}},
+		byID:           map[string]int{"edition": 0},
+		catalogUpdated: scan,
+		config:         openConfig{now: func() time.Time { return now }},
+	}
+	setMtime := func(when time.Time) {
+		t.Helper()
+		if err := os.Chtimes(csv, when, when); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(name string, got *Library, want time.Time) {
+		t.Helper()
+		if !got.catalogUpdated.Equal(want) {
+			t.Fatalf("%s: CatalogUpdated = %v, want %v", name, got.catalogUpdated, want)
+		}
+		if !got.books[0].pub.Updated.Equal(want) {
+			t.Fatalf("%s: book Updated = %v, want %v", name, got.books[0].pub.Updated, want)
+		}
+	}
+
+	setMtime(future)
+	s := classifications{configFile: cfg}
+	if !s.poll(true, io.Discard) {
+		t.Fatal("initial overlay load failed")
+	}
+	view := s.apply(base, nil, io.Discard)
+	check("future mtime", view, scan)
+
+	staleSource := classifications{configFile: cfg}
+	setMtime(stale)
+	if !staleSource.poll(true, io.Discard) {
+		t.Fatal("stale overlay load failed")
+	}
+	check("stale mtime", staleSource.apply(base, nil, io.Discard), scan)
+
+	// Touching the CSV without changing the visible table must preserve both
+	// timestamps even when the scan clock has moved forward.
+	now = scan.Add(time.Hour)
+	setMtime(future)
+	if s.poll(false, io.Discard) {
+		t.Fatal("mtime-only touch reported an overlay change")
+	}
+	check("mtime-only touch", s.apply(base, view, io.Discard), scan)
+
+	edit := func(name string, clock time.Time, row string, mtime time.Time) *Library {
+		t.Helper()
+		now = clock
+		replaceFile(t, csv, csvHeader+row)
+		setMtime(mtime)
+		if s.poll(false, io.Discard) {
+			t.Fatalf("%s: overlay change accepted before confirmation", name)
+		}
+		if !s.poll(false, io.Discard) {
+			t.Fatalf("%s: overlay change was not confirmed", name)
+		}
+		view = s.apply(base, view, io.Discard)
+		return view
+	}
+
+	first := strings.Replace(csvRow, "fantasy", "horror", 1)
+	check("stale mtime edit", edit("stale mtime edit", scan.Add(2*time.Hour), first, stale), scan.Add(2*time.Hour))
+
+	second := strings.Replace(first, "horror", "mystery", 1)
+	check("future mtime edit", edit("future mtime edit", scan.Add(2*time.Hour), second, future), scan.Add(2*time.Hour).Add(time.Nanosecond))
+
+	third := strings.Replace(second, "mystery", "western", 1)
+	check("rolled-back clock edit", edit("rolled-back clock edit", scan, third, stale), scan.Add(2*time.Hour).Add(2*time.Nanosecond))
+}
+
+func TestLiveOverlayTimestampsUseScanClock(t *testing.T) {
+	dir, cache, state := t.TempDir(), t.TempDir(), t.TempDir()
+	writeInternalBook(t, dir, "book.epub", internalRichBook())
+	cfg, csv := filepath.Join(state, "config.json"), filepath.Join(state, "table.csv")
+	putFile(t, cfg, `{"libraryCSV":"table.csv"}`)
+	putFile(t, csv, csvHeader+csvRow)
+	future := time.Date(2035, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(csv, future, future); err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	var nanos atomic.Int64
+	nanos.Store(t0.UnixNano())
+	clock := func() time.Time { return time.Unix(0, nanos.Load()).UTC() }
+	live := NewLive()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- live.Run(ctx, dir, 10*time.Millisecond, io.Discard, WithCacheDir(cache), WithConfigFile(cfg), WithClock(clock))
+	}()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	waitFor := func(what string, ready func(*Library) bool) *Library {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			if l := live.Current(); l != nil && ready(l) {
+				return l
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", what)
+		return nil
+	}
+
+	initial := waitFor("initial classification", func(l *Library) bool { return l.Classified() })
+	if !initial.CatalogUpdated().Equal(t0) || !initial.List()[0].Updated.Equal(t0) {
+		t.Fatalf("initial overlay timestamps = %v / %v, want %v", initial.CatalogUpdated(), initial.List()[0].Updated, t0)
+	}
+
+	nanos.Store(t0.Add(time.Hour).UnixNano())
+	futureTouch := time.Date(2036, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(csv, futureTouch, futureTouch); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[*Library]bool{}
+	deadline := time.Now().Add(5 * time.Second)
+	for len(seen) < 3 && time.Now().Before(deadline) {
+		if l := live.Current(); l != nil {
+			seen[l] = true
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if len(seen) < 3 {
+		t.Fatal("scans did not continue after touching the CSV")
+	}
+	touched := live.Current()
+	if !touched.CatalogUpdated().Equal(t0) || !touched.List()[0].Updated.Equal(t0) {
+		t.Fatalf("touch changed timestamps to %v / %v", touched.CatalogUpdated(), touched.List()[0].Updated)
+	}
+
+	t1 := t0.Add(2 * time.Hour)
+	nanos.Store(t1.UnixNano())
+	replaceFile(t, csv, csvHeader+strings.Replace(csvRow, "fantasy", "horror", 1))
+	edited := waitFor("classification edit", func(l *Library) bool {
+		books := l.List()
+		return len(books) == 1 && books[0].Classification != nil && books[0].Classification.Genres[0] == "horror"
+	})
+	if !edited.CatalogUpdated().Equal(t1) || !edited.List()[0].Updated.Equal(t1) {
+		t.Fatalf("edited overlay timestamps = %v / %v, want %v", edited.CatalogUpdated(), edited.List()[0].Updated, t1)
 	}
 }
