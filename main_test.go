@@ -448,6 +448,98 @@ func TestDefaultConfigLookup(t *testing.T) {
 	}
 }
 
+func TestDefaultConfigCreatedWhileRunning(t *testing.T) {
+	home, books, cache := t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	book, err := epubtest.Build(epubtest.Book{Title: "Live Default Config"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(books, "a.epub"), book, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	out := &safeBuffer{}
+	done := make(chan error, 1)
+	go func() {
+		done <- run(ctx, []string{"-listen", "127.0.0.1:0", "-cache-dir", cache, "-rescan-interval", "50ms", books}, out)
+	}()
+	catalogURL := waitForLine(t, out, "Catalog: ", 5*time.Second)
+	waitForLine(t, out, "scan complete: ", 5*time.Second)
+	client := &http.Client{Timeout: 2 * time.Second}
+	status := func() (int, string) {
+		t.Helper()
+		resp, err := client.Get(catalogURL + "/genres")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.StatusCode, string(body)
+	}
+	if code, _ := status(); code != http.StatusNotFound {
+		t.Fatalf("/opds/genres without config = %d, want 404", code)
+	}
+	// Let several polls observe the absent default path without logging errors.
+	time.Sleep(200 * time.Millisecond)
+	if logs := out.String(); strings.Contains(logs, "deferred") || strings.Contains(logs, "invalid") {
+		t.Fatalf("absent default config produced errors: %q", logs)
+	}
+
+	configDir := filepath.Join(home, ".config", "colophon")
+	if err := os.MkdirAll(configDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeAtomic := func(name, body string) {
+		t.Helper()
+		tmp := name + ".tmp"
+		if err := os.WriteFile(tmp, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(tmp, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const csvHeader = "filename,kind,genre,form,word_count,length_class,pages_est,pages_print,first_publish_year,series,series_index,ol_work_key,source\n"
+	writeAtomic(filepath.Join(configDir, "data.csv"), csvHeader+"a.epub,fiction,fantasy,,,,,,,,,,\n")
+	configFile := filepath.Join(configDir, "colophon.json")
+	writeAtomic(configFile, "{")
+	waitForLine(t, out, "classifications deferred: invalid configuration", 5*time.Second)
+	if code, _ := status(); code != http.StatusNotFound {
+		t.Fatalf("/opds/genres with invalid config = %d, want 404", code)
+	}
+
+	writeAtomic(configFile, `{"libraryCSV":"data.csv"}`)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		code, body := status()
+		if code == http.StatusOK {
+			if !strings.Contains(body, "fantasy") {
+				t.Fatalf("/opds/genres body = %q, want genre", body)
+			}
+			break
+		}
+		if code != http.StatusNotFound {
+			t.Fatalf("/opds/genres after config = %d, want 404 or 200", code)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for live default config; output: %q", out.String())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestVersionWithoutLibrary(t *testing.T) {
 	var out bytes.Buffer
 	if err := run(t.Context(), []string{"-version"}, &out); err != nil || out.String() != "colophon "+version+" ("+commit+")\n" {

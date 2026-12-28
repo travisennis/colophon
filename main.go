@@ -64,8 +64,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	cfg, err := config.Load(configPath)
 	if !explicitConfig && errors.Is(err, os.ErrNotExist) {
-		// The default configuration file is optional.
-		configPath, err = "", nil
+		// The default configuration file is optional, but keep its path
+		// configured so the poller observes later creation.
+		err = nil
 	}
 	if err != nil {
 		return err
