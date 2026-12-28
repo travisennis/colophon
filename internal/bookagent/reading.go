@@ -180,7 +180,7 @@ func (r *Records) Parse(kind string, data []byte) error {
 			date = get("date_stopped")
 		case "ratings":
 			date = get("rated_on")
-			key := title + "\x00" + author
+			key := titleKey(title) + "\x00" + authorKey(author)
 			e.Rating, err = strconv.Atoi(get("rating"))
 			if err != nil || e.Rating < 1 || e.Rating > 5 || seen[key] {
 				return errReading

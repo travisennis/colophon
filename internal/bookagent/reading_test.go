@@ -122,6 +122,51 @@ func TestEventIndexCandidatesMatchBruteForce(t *testing.T) {
 	}
 }
 
+func TestRatingsRejectNormalizedDuplicates(t *testing.T) {
+	const header = "title,author,rating,rated_on\n"
+	for _, tc := range []struct {
+		name string
+		rows string
+	}{
+		{
+			name: "case",
+			rows: "Dune,Frank Herbert,4,1/1/2020\nDUNE,Frank Herbert,5,1/2/2020\n",
+		},
+		{
+			name: "author name order",
+			rows: "Dune,\"Herbert, Frank\",4,1/1/2020\nDune,\"Frank Herbert\",5,1/2/2020\n",
+		},
+		{
+			name: "whitespace",
+			rows: "\"Dune\",\"Frank Herbert\",4,1/1/2020\n\"  Dune  \",\"  Frank   Herbert  \",5,1/2/2020\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var r Records
+			if err := r.Parse("ratings", []byte(header+tc.rows)); err == nil {
+				t.Fatal("Parse accepted normalized duplicate ratings")
+			}
+			if r.Ratings != nil {
+				t.Fatalf("failed parse retained ratings: %+v", r.Ratings)
+			}
+		})
+	}
+}
+
+func TestRatingsKeepDistinctWorks(t *testing.T) {
+	data := "title,author,rating,rated_on\n" +
+		"Dune,Frank Herbert,4,1/1/2020\n" +
+		"Dune,Brian Herbert,5,1/2/2020\n" +
+		"Emma,Jane Austen,3,1/3/2020\n"
+	var r Records
+	if err := r.Parse("ratings", []byte(data)); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Ratings) != 3 || r.Ratings[0].Rating != 4 || r.Ratings[1].Rating != 5 || r.Ratings[2].Rating != 3 {
+		t.Fatalf("ratings = %+v", r.Ratings)
+	}
+}
+
 func TestReadingFormats(t *testing.T) {
 	var r Records
 	for kind, data := range map[string]string{

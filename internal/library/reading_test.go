@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/travisennis/colophon/internal/config"
 	"github.com/travisennis/colophon/internal/epub/epubtest"
 )
 
@@ -93,6 +94,54 @@ func TestRatingsWithoutHistory(t *testing.T) {
 	r := l.List()[0].Reading
 	if !l.HasReading() || len(l.ReadingShelves()) != 0 || r == nil || r.Rating != 3 || r.Status != "" || len(r.Dates) > 0 {
 		t.Fatal("rating implied a completion or opened a disabled source")
+	}
+}
+
+func TestRatingsOnlyDuplicateSourceRejected(t *testing.T) {
+	dir, cache, state := t.TempDir(), t.TempDir(), t.TempDir()
+	writeInternalBook(t, dir, "dune.epub", epubtest.Book{Title: "Dune", Creators: []string{"Frank Herbert"}})
+	writeInternalBook(t, dir, "brian-dune.epub", epubtest.Book{Title: "Dune", Creators: []string{"Brian Herbert"}})
+	writeInternalBook(t, dir, "emma.epub", epubtest.Book{Title: "Emma", Creators: []string{"Jane Austen"}})
+	ratings := filepath.Join(state, "ratings")
+	cfg := filepath.Join(state, "config.json")
+	putFile(t, cfg, `{"ratingsCSV":"ratings","exposeReading":"ratings"}`)
+
+	for _, rows := range []string{
+		"Dune,Frank Herbert,4,1/1/2020\nDUNE,Frank Herbert,5,1/2/2020\n",
+		"Dune,\"Herbert, Frank\",4,1/1/2020\nDune,\"Frank Herbert\",5,1/2/2020\n",
+		"\"Dune\",\"Frank Herbert\",4,1/1/2020\n\" Dune \",\" Frank Herbert \",5,1/2/2020\n",
+	} {
+		putFile(t, ratings, "title,author,rating,rated_on\n"+rows)
+		if err := CheckReading(config.Reading{RatingsCSV: ratings, ExposeReading: "ratings"}); err == nil {
+			t.Fatalf("CheckReading accepted duplicate ratings: %q", rows)
+		}
+		l, err := Open(dir, WithCacheDir(cache), WithConfigFile(cfg))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range l.List() {
+			if p.Reading != nil {
+				l.Close()
+				t.Fatalf("invalid ratings produced a reading snapshot for %s: %+v", p.Filename, p.Reading)
+			}
+		}
+		l.Close()
+	}
+
+	putFile(t, ratings, "title,author,rating,rated_on\nDune,Frank Herbert,4,1/1/2020\nDune,Brian Herbert,5,1/2/2020\nEmma,Jane Austen,3,1/3/2020\n")
+	l, err := Open(dir, WithCacheDir(cache), WithConfigFile(cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	got := map[string]int{}
+	for _, p := range l.List() {
+		if p.Reading != nil {
+			got[p.Filename] = p.Reading.Rating
+		}
+	}
+	if got["dune.epub"] != 4 || got["brian-dune.epub"] != 5 || got["emma.epub"] != 3 || len(got) != 3 {
+		t.Fatalf("distinct ratings = %v", got)
 	}
 }
 
