@@ -13,17 +13,20 @@ func TestEstimateAdded(t *testing.T) {
 	observed := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	birth, modified := observed.Add(-time.Hour), observed.Add(-24*time.Hour)
 	future := observed.Add(time.Hour)
-	for _, tc := range []struct{ birth, modified, want time.Time }{
-		{birth, modified, birth},
-		{modified, birth, modified},
-		{observed, modified, observed},
-		{time.Time{}, modified, modified},
-		{future, modified, modified},
-		{time.Unix(0, 0), future, observed},
-		{time.Time{}, time.Time{}, observed},
+	farFuture := time.Date(2500, 2, 3, 4, 5, 6, 987654321, time.UTC)
+	laterObserved := time.Date(2600, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct{ birth, modified, observed, want time.Time }{
+		{birth, modified, observed, birth},
+		{modified, birth, observed, modified},
+		{observed, modified, observed, observed},
+		{time.Time{}, modified, observed, modified},
+		{future, modified, observed, modified},
+		{time.Unix(0, 0), future, observed, observed},
+		{time.Time{}, time.Time{}, observed, observed},
+		{farFuture, time.Time{}, laterObserved, farFuture},
 	} {
-		if got := estimateAdded(tc.birth, tc.modified, observed); !got.Equal(tc.want) {
-			t.Errorf("birth %v, modified %v: got %v, want %v", tc.birth, tc.modified, got, tc.want)
+		if got := estimateAdded(tc.birth, tc.modified, tc.observed); !got.Equal(tc.want) {
+			t.Errorf("birth %v, modified %v, observed %v: got %v, want %v", tc.birth, tc.modified, tc.observed, got, tc.want)
 		}
 	}
 }
@@ -119,7 +122,7 @@ func TestFileDatesAndLegacyUpgrade(t *testing.T) {
 	l.Close()
 	// Recreate the legacy timestamp tie while retaining the later addition.
 	db := openTestDB(t, dir, base)
-	if _, err := db.Exec("UPDATE editions SET added_ns=? WHERE filename <> 'later.epub'", first.UnixNano()); err != nil {
+	if _, err := db.Exec("UPDATE editions SET added_sec=?, added_nsec=? WHERE filename <> 'later.epub'", first.Unix(), first.Nanosecond()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec("DELETE FROM cache_meta WHERE meta_key='file_date_seeded'"); err != nil {
@@ -133,7 +136,7 @@ func TestFileDatesAndLegacyUpgrade(t *testing.T) {
 		broken.Close()
 		t.Fatal("expected migration to roll back")
 	}
-	if queryCount(t, db, "SELECT count(*) FROM editions WHERE added_ns=?", first.UnixNano()) != 2 {
+	if queryCount(t, db, "SELECT count(*) FROM editions WHERE added_sec=? AND added_nsec=?", first.Unix(), first.Nanosecond()) != 2 {
 		t.Fatal("failed migration rewrote added dates")
 	}
 	if _, err := db.Exec("DROP TRIGGER reject_seed"); err != nil {

@@ -6,7 +6,7 @@ import "time"
 // synced or future-dated file cannot have arrived after we first saw it.
 func estimateAdded(birth, modified, observed time.Time) time.Time {
 	for _, date := range []time.Time{birth, modified} {
-		if date.After(time.Unix(0, 0)) && !date.After(observed) && nsToTime(timeToNs(date)).Equal(date) {
+		if date.After(time.Unix(0, 0)) && !date.After(observed) {
 			return date.UTC()
 		}
 	}

@@ -124,17 +124,25 @@ func resolveCachePaths(rootDir, cacheBase string) (cachePaths, error) {
 }
 
 func rootKey(root string) string {
+	if canonical, err := resolveExistingPath(root); err == nil {
+		root = canonical
+	}
 	sum := sha256.Sum256([]byte(root))
 	return hex.EncodeToString(sum[:16])
 }
 
-// resolveExistingPath resolves an existing path to its canonical form.
+// resolveExistingPath resolves an existing path to its canonical form,
+// including the actual on-disk spelling of each existing component.
 func resolveExistingPath(path string) (string, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return "", err
 	}
-	return filepath.EvalSymlinks(abs)
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return "", err
+	}
+	return canonicalPathCase(resolved)
 }
 
 // resolvePath resolves the existing prefix of path. Components that do not
@@ -149,6 +157,10 @@ func resolvePath(path string) (string, error) {
 	for {
 		if _, err := os.Lstat(cur); err == nil {
 			resolved, err := filepath.EvalSymlinks(cur)
+			if err != nil {
+				return "", err
+			}
+			resolved, err = canonicalPathCase(resolved)
 			if err != nil {
 				return "", err
 			}
@@ -168,7 +180,97 @@ func resolvePath(path string) (string, error) {
 	}
 }
 
+// canonicalPathCase replaces every existing component of an absolute,
+// symlink-resolved path with the directory entry name reported by the
+// filesystem. On case-insensitive filesystems this maps differently cased
+// spellings of the same directory to one stable path.
+func canonicalPathCase(path string) (string, error) {
+	volume := filepath.VolumeName(path)
+	rest := strings.TrimPrefix(path, volume)
+	if !filepath.IsAbs(path) {
+		return path, nil
+	}
+	separator := string(filepath.Separator)
+	current := volume + separator
+	rest = strings.TrimPrefix(filepath.Clean(rest), separator)
+	if rest == "." || rest == "" {
+		return current, nil
+	}
+	for _, name := range strings.Split(rest, separator) {
+		if name == "" || name == "." {
+			continue
+		}
+		candidate := filepath.Join(current, name)
+		actual, err := actualPathComponent(current, name, candidate)
+		if err != nil {
+			return "", err
+		}
+		current = filepath.Join(current, actual)
+	}
+	return current, nil
+}
+
+func actualPathComponent(dir, name, path string) (string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", err
+	}
+	for _, entry := range entries {
+		if entry.Name() == name {
+			return name, nil
+		}
+	}
+	target, err := os.Lstat(path)
+	if err != nil {
+		return "", err
+	}
+	for _, entry := range entries {
+		if !strings.EqualFold(entry.Name(), name) {
+			continue
+		}
+		info, err := entry.Info()
+		if err == nil && os.SameFile(target, info) {
+			return entry.Name(), nil
+		}
+	}
+	// Also cover filesystems that normalize Unicode spellings rather than
+	// comparing them case-insensitively.
+	for _, entry := range entries {
+		if entry.Name() == name {
+			return name, nil
+		}
+		info, err := entry.Info()
+		if err == nil && os.SameFile(target, info) {
+			return entry.Name(), nil
+		}
+	}
+	return "", fmt.Errorf("path component %q not found in %q", name, dir)
+}
+
 func pathInside(child, parent string) bool {
+	if pathLexicallyInside(child, parent) {
+		return true
+	}
+	// Existing paths can also alias the same directory through a
+	// case-insensitive name or another filesystem alias. Compare identities
+	// while walking up from child so missing descendants are still checked.
+	parentInfo, err := os.Stat(parent)
+	if err != nil {
+		return false
+	}
+	for current := filepath.Clean(child); ; {
+		if info, err := os.Stat(current); err == nil && os.SameFile(info, parentInfo) {
+			return true
+		}
+		next := filepath.Dir(current)
+		if next == current {
+			return false
+		}
+		current = next
+	}
+}
+
+func pathLexicallyInside(child, parent string) bool {
 	rel, err := filepath.Rel(parent, child)
 	if err != nil || filepath.IsAbs(rel) {
 		return false

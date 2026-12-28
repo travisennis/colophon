@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	cacheSchemaVersion = 1
+	cacheSchemaVersion = 2
 	extractorVersion   = 4
 )
 
@@ -57,8 +57,10 @@ var schemaStatements = []string{
 	) WITHOUT ROWID`,
 	`CREATE TABLE generations (
 		generation INTEGER PRIMARY KEY AUTOINCREMENT,
-		catalog_updated_ns INTEGER NOT NULL,
-		committed_ns INTEGER NOT NULL,
+		catalog_updated_sec INTEGER NOT NULL,
+		catalog_updated_nsec INTEGER NOT NULL,
+		committed_sec INTEGER NOT NULL,
+		committed_nsec INTEGER NOT NULL,
 		schema_version INTEGER NOT NULL,
 		extractor_version INTEGER NOT NULL,
 		root_device INTEGER NOT NULL,
@@ -79,9 +81,12 @@ var schemaStatements = []string{
 		title_fallback INTEGER NOT NULL,
 		size INTEGER NOT NULL,
 		media_type TEXT NOT NULL,
-		modified_ns INTEGER NOT NULL,
-		added_ns INTEGER NOT NULL,
-		updated_ns INTEGER NOT NULL,
+		modified_sec INTEGER NOT NULL,
+		modified_nsec INTEGER NOT NULL,
+		added_sec INTEGER NOT NULL,
+		added_nsec INTEGER NOT NULL,
+		updated_sec INTEGER NOT NULL,
+		updated_nsec INTEGER NOT NULL,
 		stale INTEGER NOT NULL,
 		package_version TEXT NOT NULL,
 		package_modified TEXT NOT NULL,
@@ -106,8 +111,10 @@ var schemaStatements = []string{
 		inode INTEGER NOT NULL,
 		identity_known INTEGER NOT NULL,
 		size INTEGER NOT NULL,
-		modified_ns INTEGER NOT NULL,
-		change_ns INTEGER NOT NULL,
+		modified_sec INTEGER NOT NULL,
+		modified_nsec INTEGER NOT NULL,
+		change_sec INTEGER NOT NULL,
+		change_nsec INTEGER NOT NULL,
 		change_known INTEGER NOT NULL,
 		digest BLOB NOT NULL,
 		PRIMARY KEY (generation, filename),
@@ -539,15 +546,12 @@ func boolToInt(v bool) int {
 	return 0
 }
 
-func timeToNs(t time.Time) int64 {
-	if t.IsZero() {
-		return 0
-	}
-	return t.UnixNano()
+func timeToSecNsec(t time.Time) (int64, int64) {
+	return t.Unix(), int64(t.Nanosecond())
 }
 
-func nsToTime(ns int64) time.Time {
-	return time.Unix(0, ns).UTC()
+func secNsecToTime(sec, nsec int64) time.Time {
+	return time.Unix(sec, nsec).UTC()
 }
 
 func (s *cacheStore) loadCurrent() (*cachedGeneration, error) {
@@ -559,12 +563,12 @@ func (s *cacheStore) loadCurrent() (*cachedGeneration, error) {
 	if err != nil {
 		return nil, err
 	}
-	var updatedNs, committedNs int64
+	var updatedSec, updatedNsec, committedSec, committedNsec int64
 	var schemaVersion, extractor, rootDev, rootIno, rootKnown, editionCount int64
-	err = s.db.QueryRow(`SELECT catalog_updated_ns, committed_ns, schema_version, extractor_version,
+	err = s.db.QueryRow(`SELECT catalog_updated_sec, catalog_updated_nsec, committed_sec, committed_nsec, schema_version, extractor_version,
 		root_device, root_inode, root_identity_known, edition_count
 		FROM generations WHERE generation = ?`, generation).Scan(
-		&updatedNs, &committedNs, &schemaVersion, &extractor,
+		&updatedSec, &updatedNsec, &committedSec, &committedNsec, &schemaVersion, &extractor,
 		&rootDev, &rootIno, &rootKnown, &editionCount)
 	if err != nil {
 		return nil, err
@@ -618,8 +622,8 @@ func (s *cacheStore) loadCurrent() (*cachedGeneration, error) {
 
 	gen := &cachedGeneration{
 		number:         generation,
-		catalogUpdated: nsToTime(updatedNs),
-		committed:      nsToTime(committedNs),
+		catalogUpdated: secNsecToTime(updatedSec, updatedNsec),
+		committed:      secNsecToTime(committedSec, committedNsec),
 		rootIdentity: fileIdentityValue{
 			Device: uint64(rootDev),
 			Inode:  uint64(rootIno),
@@ -656,7 +660,7 @@ func (s *cacheStore) loadCurrent() (*cachedGeneration, error) {
 
 func (s *cacheStore) loadEditions(generation int64) ([]Publication, error) {
 	rows, err := s.db.Query(`SELECT edition_id, filename, title, title_sort, title_fallback,
-		size, media_type, modified_ns, added_ns, updated_ns, stale,
+		size, media_type, modified_sec, modified_nsec, added_sec, added_nsec, updated_sec, updated_nsec, stale,
 		package_version, package_modified, has_package_modified_time,
 		primary_identifier, publisher, language, description, search_filename, search_text
 		FROM editions WHERE generation = ? ORDER BY ord, edition_id`, generation)
@@ -667,25 +671,27 @@ func (s *cacheStore) loadEditions(generation int64) ([]Publication, error) {
 	var pubs []Publication
 	for rows.Next() {
 		var (
-			p                    Publication
-			titleFallback        int
-			modified, added, upd int64
-			stale                int
+			p                         Publication
+			titleFallback             int
+			modifiedSec, modifiedNsec int64
+			addedSec, addedNsec       int64
+			updatedSec, updatedNsec   int64
+			stale                     int
 
 			hasPkgModifiedTime int
 		)
 		if err := rows.Scan(
 			&p.ID, &p.Filename, &p.Title, &p.TitleSort, &titleFallback,
-			&p.Size, &p.MediaType, &modified, &added, &upd, &stale,
+			&p.Size, &p.MediaType, &modifiedSec, &modifiedNsec, &addedSec, &addedNsec, &updatedSec, &updatedNsec, &stale,
 			&p.PackageVersion, &p.PackageModified, &hasPkgModifiedTime,
 			&p.PrimaryIdentifier, &p.Publisher, &p.Language, &p.Description, &p.Search.Filename, &p.Search.Text,
 		); err != nil {
 			return nil, err
 		}
 		p.TitleFallback = titleFallback != 0
-		p.Modified = nsToTime(modified)
-		p.Added = nsToTime(added)
-		p.Updated = nsToTime(upd)
+		p.Modified = secNsecToTime(modifiedSec, modifiedNsec)
+		p.Added = secNsecToTime(addedSec, addedNsec)
+		p.Updated = secNsecToTime(updatedSec, updatedNsec)
 		p.Stale = stale != 0
 		p.HasPackageModifiedTime = hasPkgModifiedTime != 0
 		if p.HasPackageModifiedTime {
@@ -704,7 +710,7 @@ func (s *cacheStore) loadEditions(generation int64) ([]Publication, error) {
 
 func (s *cacheStore) loadSources(generation int64, pubByID map[string]*Publication) (map[string]sourceRef, error) {
 	rows, err := s.db.Query(`SELECT edition_id, filename, device, inode, identity_known,
-		size, modified_ns, change_ns, change_known, digest
+		size, modified_sec, modified_nsec, change_sec, change_nsec, change_known, digest
 		FROM sources WHERE generation = ? ORDER BY filename`, generation)
 	if err != nil {
 		return nil, err
@@ -715,12 +721,14 @@ func (s *cacheStore) loadSources(generation int64, pubByID map[string]*Publicati
 		var (
 			editionID, filename          string
 			device, inode, identityKnown int64
-			size, modified, change       int64
+			size                         int64
+			modifiedSec, modifiedNsec    int64
+			changeSec, changeNsec        int64
 			changeKnown                  int
 			digest                       []byte
 		)
 		if err := rows.Scan(&editionID, &filename, &device, &inode, &identityKnown,
-			&size, &modified, &change, &changeKnown, &digest); err != nil {
+			&size, &modifiedSec, &modifiedNsec, &changeSec, &changeNsec, &changeKnown, &digest); err != nil {
 			return nil, err
 		}
 		pub, ok := pubByID[editionID]
@@ -742,8 +750,8 @@ func (s *cacheStore) loadSources(generation int64, pubByID map[string]*Publicati
 			name:        filename,
 			identity:    fileIdentityValue{Device: uint64(device), Inode: uint64(inode), Known: identityKnown != 0},
 			size:        size,
-			modTime:     nsToTime(modified),
-			changeTime:  nsToTime(change),
+			modTime:     secNsecToTime(modifiedSec, modifiedNsec),
+			changeTime:  secNsecToTime(changeSec, changeNsec),
 			changeKnown: changeKnown != 0,
 			digest:      d,
 		}
@@ -1139,11 +1147,13 @@ func (s *cacheStore) commitContext(ctx context.Context, data generationData) (in
 	}
 	defer tx.Rollback()
 
+	catalogUpdatedSec, catalogUpdatedNsec := timeToSecNsec(data.catalogUpdated)
+	committedSec, committedNsec := timeToSecNsec(data.committed)
 	result, err := tx.Exec(`INSERT INTO generations
-		(catalog_updated_ns, committed_ns, schema_version, extractor_version,
+		(catalog_updated_sec, catalog_updated_nsec, committed_sec, committed_nsec, schema_version, extractor_version,
 		 root_device, root_inode, root_identity_known, edition_count)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		timeToNs(data.catalogUpdated), timeToNs(data.committed), cacheSchemaVersion, extractorVersion,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		catalogUpdatedSec, catalogUpdatedNsec, committedSec, committedNsec, cacheSchemaVersion, extractorVersion,
 		int64(data.rootIdentity.Device), int64(data.rootIdentity.Inode), boolToInt(data.rootIdentity.Known), len(data.entries))
 	if err != nil {
 		return 0, err
@@ -1180,14 +1190,17 @@ func (s *cacheStore) commitContext(ctx context.Context, data generationData) (in
 func insertEdition(tx *sql.Tx, generation int64, ord int, e *entry) error {
 	pub := &e.pub
 	src := &e.source
+	modifiedSec, modifiedNsec := timeToSecNsec(pub.Modified)
+	addedSec, addedNsec := timeToSecNsec(pub.Added)
+	updatedSec, updatedNsec := timeToSecNsec(pub.Updated)
 	if _, err := tx.Exec(`INSERT INTO editions
 		(generation, edition_id, filename, title, title_sort, title_fallback, size, media_type,
-		 modified_ns, added_ns, updated_ns, stale, package_version, package_modified,
+		 modified_sec, modified_nsec, added_sec, added_nsec, updated_sec, updated_nsec, stale, package_version, package_modified,
 		 has_package_modified_time, primary_identifier, publisher,
 		 language, description, search_filename, search_text, ord)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		generation, pub.ID, pub.Filename, pub.Title, pub.TitleSort, boolToInt(pub.TitleFallback),
-		pub.Size, pub.MediaType, timeToNs(pub.Modified), timeToNs(pub.Added), timeToNs(pub.Updated),
+		pub.Size, pub.MediaType, modifiedSec, modifiedNsec, addedSec, addedNsec, updatedSec, updatedNsec,
 		boolToInt(pub.Stale), pub.PackageVersion, pub.PackageModified,
 		boolToInt(pub.HasPackageModifiedTime),
 		pub.PrimaryIdentifier, pub.Publisher, pub.Language, pub.Description,
@@ -1195,12 +1208,14 @@ func insertEdition(tx *sql.Tx, generation int64, ord int, e *entry) error {
 		return err
 	}
 	identityKnown := src.identity.Known
+	modifiedSec, modifiedNsec = timeToSecNsec(src.modTime)
+	changeSec, changeNsec := timeToSecNsec(src.changeTime)
 	if _, err := tx.Exec(`INSERT INTO sources
-		(generation, edition_id, filename, device, inode, identity_known, size, modified_ns,
-		 change_ns, change_known, digest)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		(generation, edition_id, filename, device, inode, identity_known, size, modified_sec,
+		 modified_nsec, change_sec, change_nsec, change_known, digest)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		generation, pub.ID, src.name, int64(src.identity.Device), int64(src.identity.Inode),
-		boolToInt(identityKnown), src.size, timeToNs(src.modTime), timeToNs(src.changeTime),
+		boolToInt(identityKnown), src.size, modifiedSec, modifiedNsec, changeSec, changeNsec,
 		boolToInt(src.changeKnown), src.digest[:]); err != nil {
 		return err
 	}
@@ -1325,7 +1340,7 @@ func insertEdition(tx *sql.Tx, generation int64, ord int, e *entry) error {
 
 // publicationMetadataEqual compares two publications for catalog semantics,
 // ignoring per-edition timestamps and the volatile stale marker. Times are
-// normalized to UTC nanoseconds so cached and freshly extracted values compare.
+// normalized to UTC so cached and freshly extracted values compare.
 func publicationMetadataEqual(a, b Publication) bool {
 	return reflect.DeepEqual(normalizePublication(a), normalizePublication(b))
 }

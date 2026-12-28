@@ -88,6 +88,15 @@ func queryCount(t *testing.T, db *sql.DB, query string, args ...any) int {
 	return count
 }
 
+func queryTime(t *testing.T, db *sql.DB, query string, args ...any) time.Time {
+	t.Helper()
+	var sec, nsec int64
+	if err := db.QueryRow(query, args...).Scan(&sec, &nsec); err != nil {
+		t.Fatalf("query %q: %v", query, err)
+	}
+	return time.Unix(sec, nsec).UTC()
+}
+
 func TestCacheStoresNormalizedTablesAndTransactionalGenerations(t *testing.T) {
 	dir := t.TempDir()
 	cacheBase := filepath.Join(t.TempDir(), "cache")
@@ -115,7 +124,7 @@ func TestCacheStoresNormalizedTablesAndTransactionalGenerations(t *testing.T) {
 		t.Fatalf("user_version = %d, want %d", userVersion, cacheSchemaVersion)
 	}
 	for key, want := range map[string]string{
-		"schema_version":    "1",
+		"schema_version":    fmt.Sprint(cacheSchemaVersion),
 		"extractor_version": fmt.Sprint(extractorVersion),
 	} {
 		var value string
@@ -158,12 +167,8 @@ func TestCacheStoresNormalizedTablesAndTransactionalGenerations(t *testing.T) {
 	if got := queryCount(t, db, "SELECT count(*) FROM catalog_state"); got != 1 {
 		t.Fatalf("catalog_state rows = %d", got)
 	}
-	var catalogUpdated int64
-	if err := db.QueryRow("SELECT catalog_updated_ns FROM generations").Scan(&catalogUpdated); err != nil {
-		t.Fatal(err)
-	}
-	if catalogUpdated != t1.UnixNano() {
-		t.Fatalf("catalog_updated_ns = %d, want %d", catalogUpdated, t1.UnixNano())
+	if got := queryTime(t, db, "SELECT catalog_updated_sec, catalog_updated_nsec FROM generations"); !got.Equal(t1) {
+		t.Fatalf("catalog_updated = %v, want %v", got, t1)
 	}
 	for table, want := range map[string]int{
 		"editions": 1, "sources": 1, "titles": 2, "title_alternate_scripts": 1,
@@ -220,11 +225,8 @@ func TestCacheStoresNormalizedTablesAndTransactionalGenerations(t *testing.T) {
 	if generation != 2 {
 		t.Fatalf("current generation = %d, want 2", generation)
 	}
-	if err := db.QueryRow("SELECT catalog_updated_ns FROM generations WHERE generation = ?", generation).Scan(&catalogUpdated); err != nil {
-		t.Fatal(err)
-	}
-	if catalogUpdated != now.UnixNano() {
-		t.Fatalf("replacement catalog_updated_ns = %d, want %d", catalogUpdated, now.UnixNano())
+	if got := queryTime(t, db, "SELECT catalog_updated_sec, catalog_updated_nsec FROM generations WHERE generation = ?", generation); !got.Equal(now) {
+		t.Fatalf("replacement catalog_updated = %v, want %v", got, now)
 	}
 	for _, table := range []string{"editions", "sources", "titles", "people", "dates", "identifiers", "series", "covers", "creators", "subjects", "search_lists"} {
 		if got := queryCount(t, db, "SELECT count(*) FROM "+table+" WHERE generation <> ?", generation); got != 0 {
@@ -338,12 +340,8 @@ func TestCacheRejectsDuplicatePublicIDsBeforePublishing(t *testing.T) {
 	if got := queryCount(t, db, "SELECT count(*) FROM generations"); got != 1 {
 		t.Fatalf("rejected generation count = %d, want 1", got)
 	}
-	var updated int64
-	if err := db.QueryRow("SELECT catalog_updated_ns FROM generations").Scan(&updated); err != nil {
-		t.Fatal(err)
-	}
-	if updated != t1.UnixNano() {
-		t.Fatalf("rejected generation advanced timestamp to %d, want %d", updated, t1.UnixNano())
+	if got := queryTime(t, db, "SELECT catalog_updated_sec, catalog_updated_nsec FROM generations"); !got.Equal(t1) {
+		t.Fatalf("rejected generation advanced timestamp to %v, want %v", got, t1)
 	}
 	if got := queryCount(t, db, "SELECT count(*) FROM editions"); got != 0 {
 		t.Fatalf("rejected generation published %d editions", got)
@@ -498,12 +496,8 @@ func TestGenerationCommitRollbackPreservesCurrent(t *testing.T) {
 	if got := queryCount(t, db, "SELECT count(*) FROM editions"); got != 0 {
 		t.Fatalf("rolled-back transaction left %d editions", got)
 	}
-	var updated int64
-	if err := db.QueryRow("SELECT catalog_updated_ns FROM generations").Scan(&updated); err != nil {
-		t.Fatal(err)
-	}
-	if updated != t1.UnixNano() {
-		t.Fatalf("rolled-back transaction changed timestamp to %d", updated)
+	if got := queryTime(t, db, "SELECT catalog_updated_sec, catalog_updated_nsec FROM generations"); !got.Equal(t1) {
+		t.Fatalf("rolled-back transaction changed timestamp to %v, want %v", got, t1)
 	}
 	db.Close()
 
@@ -515,5 +509,80 @@ func TestGenerationCommitRollbackPreservesCurrent(t *testing.T) {
 	defer after.Close()
 	if !after.CatalogUpdated().Equal(t1) {
 		t.Fatalf("CatalogUpdated after rollback = %v, want %v", after.CatalogUpdated(), t1)
+	}
+}
+
+func TestSecNsecTimeRoundTrip(t *testing.T) {
+	for _, want := range []time.Time{
+		time.Time{},
+		time.Date(1601, 1, 2, 3, 4, 5, 123456789, time.UTC),
+		time.Date(2500, 2, 3, 4, 5, 6, 987654321, time.UTC),
+		time.Date(9999, 12, 31, 23, 59, 59, 999999999, time.FixedZone("offset", -5*60*60)),
+	} {
+		sec, nsec := timeToSecNsec(want)
+		if got := secNsecToTime(sec, nsec); !got.Equal(want) {
+			t.Fatalf("round trip for %v = %v", want, got)
+		}
+	}
+}
+
+func TestOutOfRangeTimestampsRoundTripThroughCache(t *testing.T) {
+	dir := t.TempDir()
+	cacheBase := filepath.Join(t.TempDir(), "cache")
+	paths, err := resolveCachePaths(dir, cacheBase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := prepareCacheDir(paths); err != nil {
+		t.Fatal(err)
+	}
+	store, err := openCacheStore(paths.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	low := time.Date(1601, 1, 2, 3, 4, 5, 123456789, time.UTC)
+	high := time.Date(2500, 2, 3, 4, 5, 6, 987654321, time.UTC)
+	pub := Publication{
+		ID: "urn:colophon:edition:out-of-range", Filename: "book.epub", Title: "Out of Range",
+		TitleSort: "out of range", MediaType: EPUBMediaType, Size: 42,
+		Modified: low, Added: high, Updated: low,
+	}
+	src := sourceRef{
+		name: "book.epub", identity: fileIdentityValue{Device: 1, Inode: 2, Known: true}, size: 42,
+		modTime: low, changeTime: high, changeKnown: true, digest: [32]byte{7},
+	}
+	generation, err := store.commitGeneration(generationData{
+		catalogUpdated: high, committed: low,
+		rootIdentity: fileIdentityValue{Device: 3, Inode: 4, Known: true},
+		entries:      []entry{{pub: pub, source: src}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err = openCacheStore(paths.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	got, err := store.loadCurrent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.number != generation || !got.catalogUpdated.Equal(high) || !got.committed.Equal(low) {
+		t.Fatalf("generation timestamps = %v/%v, want %v/%v", got.catalogUpdated, got.committed, high, low)
+	}
+	if len(got.editions) != 1 {
+		t.Fatalf("editions = %d, want 1", len(got.editions))
+	}
+	ed := got.editions[0]
+	if !ed.pub.Modified.Equal(low) || !ed.pub.Added.Equal(high) || !ed.pub.Updated.Equal(low) {
+		t.Fatalf("edition timestamps = %v/%v/%v, want %v/%v/%v", ed.pub.Modified, ed.pub.Added, ed.pub.Updated, low, high, low)
+	}
+	if !ed.source.modTime.Equal(low) || !ed.source.changeTime.Equal(high) || !ed.source.changeKnown {
+		t.Fatalf("source timestamps = %v/%v known=%v, want %v/%v known=true", ed.source.modTime, ed.source.changeTime, ed.source.changeKnown, low, high)
 	}
 }

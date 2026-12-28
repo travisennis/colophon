@@ -109,7 +109,7 @@ func normalizeCompareTime(t time.Time) time.Time {
 	if t.IsZero() {
 		return time.Time{}
 	}
-	return time.Unix(0, t.UnixNano()).UTC()
+	return t.UTC()
 }
 
 func assertMetadataEqual(t *testing.T, got, want []library.Publication) {

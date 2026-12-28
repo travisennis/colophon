@@ -40,29 +40,77 @@ type Table struct {
 	Digest [32]byte
 }
 
-// Read rejects a file that changes under us, including atomic replacement.
+// Read rejects a file that changes under us, including atomic replacement and
+// same-size in-place rewrites that restore the modification time.
 func Read(path string) ([]byte, error) {
+	return readClassification(path, nil)
+}
+
+func readClassification(path string, afterRead func()) ([]byte, error) {
+	data, verify, err := readClassificationOnce(path, afterRead)
+	if err != nil {
+		return nil, err
+	}
+	if verify {
+		again, _, err := readClassificationOnce(path, nil)
+		if err != nil || !bytes.Equal(data, again) {
+			return nil, errors.New("classification file changed during read")
+		}
+	}
+	return data, nil
+}
+
+func readClassificationOnce(path string, afterRead func()) ([]byte, bool, error) {
 	before, err := os.Stat(path)
 	if err != nil || !before.Mode().IsRegular() {
-		return nil, errors.New("classification file unavailable")
+		return nil, false, errors.New("classification file unavailable")
 	}
 	if before.Size() > maxBytes {
-		return nil, errors.New("classification file exceeds 32 MiB")
+		return nil, false, errors.New("classification file exceeds 32 MiB")
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, errors.New("cannot open classification file")
+		return nil, false, errors.New("cannot open classification file")
 	}
 	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !sameFileSnapshot(before, opened) {
+		return nil, false, errors.New("classification file changed during read")
+	}
 	b, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
 	if err != nil {
-		return nil, errors.New("cannot read classification file")
+		return nil, false, errors.New("cannot read classification file")
 	}
-	after, err := os.Stat(path)
-	if err != nil || !os.SameFile(before, after) || before.ModTime() != after.ModTime() || int64(len(b)) != before.Size() || before.Size() != after.Size() {
-		return nil, errors.New("classification file changed during read")
+	if afterRead != nil {
+		afterRead()
 	}
-	return b, nil
+	after, err := f.Stat()
+	if err != nil || !sameFileSnapshot(opened, after) || int64(len(b)) != opened.Size() {
+		return nil, false, errors.New("classification file changed during read")
+	}
+	named, err := os.Stat(path)
+	if err != nil || !sameFileSnapshot(opened, named) {
+		return nil, false, errors.New("classification file changed during read")
+	}
+	changeTime, changeKnown := fileChangeTime(after)
+	// A coarse whole-second change time cannot distinguish edits within one
+	// second, and some platforms do not expose one at all.
+	return b, !changeKnown || changeTime.Nanosecond() == 0, nil
+}
+
+func sameFileSnapshot(a, b os.FileInfo) bool {
+	return a.Mode().IsRegular() && b.Mode().IsRegular() &&
+		os.SameFile(a, b) && a.Size() == b.Size() &&
+		a.ModTime().Equal(b.ModTime()) && sameChangeTime(a, b)
+}
+
+func sameChangeTime(a, b os.FileInfo) bool {
+	aChange, aKnown := fileChangeTime(a)
+	bChange, bKnown := fileChangeTime(b)
+	if aKnown != bKnown {
+		return false
+	}
+	return !aKnown || aChange.Equal(bChange)
 }
 
 func Parse(data []byte) (*Table, error) {
