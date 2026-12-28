@@ -40,15 +40,15 @@ Start with concrete packages. Add Go interfaces at the consuming seam when two i
 
 ## Publication fidelity
 
-Follow [EPUB 3.3](https://www.w3.org/TR/epub-33/) and handle EPUB 2 legacy metadata. Resolve META-INF/container.xml, then the declared package and manifest relative to it. Flag multiple renditions for review. Preserve original ordered values and derived display values separately.
+Follow [EPUB 3.3](https://www.w3.org/TR/epub-33/) and handle EPUB 2 legacy metadata, including `<dc-metadata>` and `<x-metadata>` wrappers. Resolve META-INF/container.xml, then the declared package and manifest relative to it. Flag multiple renditions for review. Preserve original ordered values and derived display values separately.
 
 | Field | Interpretation |
 | --- | --- |
-| Titles | Keep main, subtitle, alternate titles, language, file-as and display sequence. Use explicit refinements before document order. Search all variants. Never concatenate translations blindly. |
+| Titles | Keep main, subtitle, alternate titles, language, file-as and display sequence. Use explicit refinements before document order, and pair subtitles with the selected main title rather than collecting subtitles from another main title. Search all variants. Never concatenate translations blindly. |
 | People | Keep creators and contributors separately, including roles, sort names and refinements. Index each person. A translator remains a translator. |
 | Dates | Preserve original text and year, month or day precision. For book-agent, dc:date means first publication, including its omnibus convention. For arbitrary EPUBs label it publication date. Keep package modification, observed addition, filesystem change and indexing time separate. |
 | Identifiers | Retain all identifiers, schemes, primary package identifier and work references. Distinguish edition from work. Never merge books solely by title or ISBN. |
-| Series | Resolve EPUB 3 collection-type and group-position by refinement target. Accept Calibre pairs as fallback. Keep multiple memberships, distinguish sets, report conflicts. Sort decimal positions numerically and leave blanks unnumbered. |
+| Series | Resolve EPUB 3 collection-type and group-position by refinement target. Accept Calibre pairs as fallback, inheriting a matching Calibre position for an unnumbered EPUB 3 series. Keep multiple memberships, distinguish sets, report conflicts. Sort decimal positions numerically and leave blanks unnumbered. |
 | Other | Preserve publisher, languages, rights, subjects and description with provenance. Render untrusted markup as plain text. Prefer declared EPUB 3 cover-image, then EPUB 2 cover ID, then a supported guide reference; carry the ordered candidates so the first usable cover wins. Decode container, package and cover-page XML from UTF-8, UTF-16 or a declared prolog encoding. |
 
 Report missing fields and malformed packages per book. Use a marked filename fallback only when no usable title exists. Preserve dates like 1895 without manufacturing January 1. Atom updated is the entry's actual change timestamp. Emit bibliographic date separately with its precision. Omit optional Atom published when no reliable full timestamp exists.

@@ -201,6 +201,142 @@ func TestEPUB2LegacyMetadata(t *testing.T) {
 	}
 }
 
+func TestLegacyMetadataWrappers(t *testing.T) {
+	t.Run("EPUB 2 wrapper elements", func(t *testing.T) {
+		pub, warnings := readBook(t, epubtest.Book{
+			Version:                "2.0",
+			LegacyMetadataWrappers: true,
+			Title:                  "Wrapped Legacy Book",
+			CreatorSpecs:           []epubtest.PersonSpec{{Name: "Ada Lovelace", Role: "aut", FileAs: "Lovelace, Ada"}},
+			Identifiers:            []epubtest.IdentifierSpec{{ID: "bookid", Value: "978-0-14-143951-8", Scheme: "ISBN", Primary: true}},
+			Publishers:             []string{"Acme Press"},
+			Language:               "en",
+			Series:                 []epubtest.SeriesSpec{{Name: "Legacy", Position: "2.5"}},
+			Covers:                 []epubtest.CoverSpec{{ID: "cover-img", Path: "images/cover.jpg", Method: "meta"}},
+		})
+		if len(warnings) != 0 {
+			t.Fatalf("warnings = %v", warnings)
+		}
+		if pub.Title != "Wrapped Legacy Book" {
+			t.Fatalf("title = %q", pub.Title)
+		}
+		if len(pub.People) != 1 || pub.People[0].Name != "Ada Lovelace" || pub.People[0].Role != "aut" || pub.People[0].FileAs != "Lovelace, Ada" {
+			t.Fatalf("people = %+v", pub.People)
+		}
+		if len(pub.Identifiers) != 1 || pub.Identifiers[0].Value != "978-0-14-143951-8" || pub.Identifiers[0].Scheme != "ISBN" || !pub.Identifiers[0].Primary {
+			t.Fatalf("identifiers = %+v", pub.Identifiers)
+		}
+		if pub.Publisher != "Acme Press" || pub.Language != "en" {
+			t.Fatalf("publisher = %q language = %q", pub.Publisher, pub.Language)
+		}
+		if len(pub.Series) != 1 || pub.Series[0].Name != "Legacy" || pub.Series[0].Position != 2.5 || !pub.Series[0].HasPosition {
+			t.Fatalf("series = %+v", pub.Series)
+		}
+		if pub.Cover == nil || pub.Cover.Source != "epub2-cover-id" || pub.Cover.Path != "OEBPS/images/cover.jpg" {
+			t.Fatalf("cover = %+v", pub.Cover)
+		}
+	})
+
+	t.Run("EPUB 3 refinements target ids inside wrappers", func(t *testing.T) {
+		pub, warnings := readBook(t, epubtest.Book{
+			Version:                "3.0",
+			LegacyMetadataWrappers: true,
+			Language:               "en",
+			Titles: []epubtest.TitleSpec{
+				{ID: "main", Text: "Wrapped Main", Type: "main", Language: "en", FileAs: "Main, Wrapped", DisplaySeq: 1},
+				{ID: "sub", Text: "Wrapped Subtitle", Type: "subtitle", Language: "en", DisplaySeq: 2},
+			},
+			CreatorSpecs: []epubtest.PersonSpec{{ID: "creator", Name: "Ada Lovelace", Role: "aut", FileAs: "Lovelace, Ada"}},
+			Identifiers:  []epubtest.IdentifierSpec{{ID: "bookid", Value: "urn:isbn:9780000000000", Scheme: "ISBN", Primary: true}},
+			Series:       []epubtest.SeriesSpec{{ID: "saga", Name: "Wrapped Saga", Type: "series", Position: "2.5"}},
+		})
+		if len(warnings) != 0 {
+			t.Fatalf("warnings = %v", warnings)
+		}
+		if pub.Title != "Wrapped Main: Wrapped Subtitle" || pub.TitleSort != "Main, Wrapped" {
+			t.Fatalf("title = %q sort = %q", pub.Title, pub.TitleSort)
+		}
+		if len(pub.Titles) != 2 || pub.Titles[0].Type != "main" || pub.Titles[0].DisplaySeq != 1 || pub.Titles[1].Type != "subtitle" || pub.Titles[1].DisplaySeq != 2 {
+			t.Fatalf("titles = %+v", pub.Titles)
+		}
+		if len(pub.People) != 1 || pub.People[0].Role != "aut" || pub.People[0].FileAs != "Lovelace, Ada" {
+			t.Fatalf("people = %+v", pub.People)
+		}
+		if len(pub.Identifiers) != 1 || pub.Identifiers[0].Scheme != "ISBN" || !pub.Identifiers[0].Primary {
+			t.Fatalf("identifiers = %+v", pub.Identifiers)
+		}
+		if len(pub.Series) != 1 || pub.Series[0].Name != "Wrapped Saga" || pub.Series[0].Type != "series" || pub.Series[0].Position != 2.5 {
+			t.Fatalf("series = %+v", pub.Series)
+		}
+	})
+}
+
+func TestSubtitlePairingByDisplaySequence(t *testing.T) {
+	t.Run("document order stops at the next main title", func(t *testing.T) {
+		pub, warnings := readBook(t, epubtest.Book{
+			Language: "en",
+			Titles: []epubtest.TitleSpec{
+				{ID: "book-a", Text: "Book A", Type: "main", Language: "en"},
+				{ID: "sub-a", Text: "Sub A", Type: "subtitle", Language: "en"},
+				{ID: "book-b", Text: "Book B", Type: "main", Language: "en"},
+				{ID: "sub-b", Text: "Sub B", Type: "subtitle", Language: "en"},
+			},
+		})
+		if len(warnings) != 0 {
+			t.Fatalf("warnings = %v", warnings)
+		}
+		if pub.Title != "Book A: Sub A" {
+			t.Fatalf("title = %q", pub.Title)
+		}
+		if strings.Contains(pub.Title, "Sub B") {
+			t.Fatalf("title concatenated another main title's subtitle: %q", pub.Title)
+		}
+		if len(pub.Titles) != 4 || pub.Titles[1].Text != "Sub A" || pub.Titles[3].Text != "Sub B" {
+			t.Fatalf("titles = %+v", pub.Titles)
+		}
+	})
+
+	t.Run("explicit display sequence orders title pairs", func(t *testing.T) {
+		pub, warnings := readBook(t, epubtest.Book{
+			Language: "en",
+			Titles: []epubtest.TitleSpec{
+				{ID: "book-b", Text: "Book B", Type: "main", Language: "en", DisplaySeq: 3},
+				{ID: "sub-b", Text: "Sub B", Type: "subtitle", Language: "en", DisplaySeq: 4},
+				{ID: "book-a", Text: "Book A", Type: "main", Language: "en", DisplaySeq: 1},
+				{ID: "sub-a", Text: "Sub A", Type: "subtitle", Language: "en", DisplaySeq: 2},
+			},
+		})
+		if len(warnings) != 0 {
+			t.Fatalf("warnings = %v", warnings)
+		}
+		if pub.Title != "Book A: Sub A" {
+			t.Fatalf("title = %q", pub.Title)
+		}
+		if strings.Contains(pub.Title, "Sub B") {
+			t.Fatalf("title concatenated another main title's subtitle: %q", pub.Title)
+		}
+	})
+
+	t.Run("multiple subtitles stay with their main title", func(t *testing.T) {
+		pub, warnings := readBook(t, epubtest.Book{
+			Language: "en",
+			Titles: []epubtest.TitleSpec{
+				{Text: "Book A", Type: "main", Language: "en", DisplaySeq: 1},
+				{Text: "Sub A1", Type: "subtitle", Language: "en", DisplaySeq: 2},
+				{Text: "Sub A2", Type: "subtitle", Language: "en", DisplaySeq: 3},
+				{Text: "Book B", Type: "main", Language: "en", DisplaySeq: 4},
+				{Text: "Sub B", Type: "subtitle", Language: "en", DisplaySeq: 5},
+			},
+		})
+		if len(warnings) != 0 {
+			t.Fatalf("warnings = %v", warnings)
+		}
+		if pub.Title != "Book A: Sub A1: Sub A2" {
+			t.Fatalf("title = %q", pub.Title)
+		}
+	})
+}
+
 func TestEPUB3MultipleIdentifiersAndWorkReference(t *testing.T) {
 	pub, warnings := readBook(t, epubtest.Book{
 		Title:    "Identifiers",
@@ -448,6 +584,43 @@ func TestSeriesMembershipsPositionsAndConflicts(t *testing.T) {
 			t.Fatalf("warnings = %v", warnings)
 		}
 		if len(pub.Series) != 1 || pub.Series[0].Source != "epub3" || pub.Series[0].Name != "Saga" || pub.Series[0].Position != 2.5 {
+			t.Fatalf("series = %+v", pub.Series)
+		}
+	})
+
+	t.Run("matching Calibre position fills an unnumbered EPUB 3 series", func(t *testing.T) {
+		pub, warnings := readBook(t, epubtest.Book{
+			Title: "Inherited Position",
+			Series: []epubtest.SeriesSpec{
+				{ID: "epub3", Name: "Saga", Type: "series"},
+				{Name: "saga", Position: "4.5", Calibre: true},
+			},
+		})
+		if len(warnings) != 0 {
+			t.Fatalf("warnings = %v", warnings)
+		}
+		if len(pub.Series) != 1 {
+			t.Fatalf("series = %+v", pub.Series)
+		}
+		series := pub.Series[0]
+		if series.Source != "epub3" || series.Name != "Saga" || series.Type != "series" ||
+			series.PositionRaw != "4.5" || series.Position != 4.5 || !series.HasPosition {
+			t.Fatalf("series = %+v", series)
+		}
+	})
+
+	t.Run("differently named Calibre position still warns for unnumbered EPUB 3", func(t *testing.T) {
+		pub, warnings := readBook(t, epubtest.Book{
+			Title: "Different Name",
+			Series: []epubtest.SeriesSpec{
+				{ID: "epub3", Name: "Saga", Type: "series"},
+				{Name: "Other Saga", Position: "4.5", Calibre: true},
+			},
+		})
+		if len(warnings) != 1 || !strings.Contains(warnings[0], "conflicting series") {
+			t.Fatalf("warnings = %v", warnings)
+		}
+		if len(pub.Series) != 1 || pub.Series[0].Source != "epub3" || pub.Series[0].HasPosition {
 			t.Fatalf("series = %+v", pub.Series)
 		}
 	})

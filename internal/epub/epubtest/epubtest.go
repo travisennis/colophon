@@ -48,10 +48,11 @@ type Book struct {
 	Series       []SeriesSpec
 	Covers       []CoverSpec
 
-	PackageModified string
-	ReaderFixture   bool // Include an EPUB 3 navigation document and visible reading check.
-	ExtraFiles      []File
-	ExtraRootfiles  []Rootfile
+	PackageModified        string
+	ReaderFixture          bool // Include an EPUB 3 navigation document and visible reading check.
+	LegacyMetadataWrappers bool // Nest dc:* elements and meta elements in legacy wrappers.
+	ExtraFiles             []File
+	ExtraRootfiles         []Rootfile
 }
 
 // LocalizedText is a fixture text value with an xml:lang attribute.
@@ -306,12 +307,13 @@ func Build(book Book) ([]byte, error) {
 		fmt.Fprintf(&opf, `<package xmlns="%s" version="%s" unique-identifier="%s">`+"\n",
 			opfNamespace, version, escape(uniqueID))
 	}
+	var dc, meta strings.Builder
 	fmt.Fprintf(&opf, "  <metadata xmlns:dc=\"%s\">\n", dcNamespace)
 
 	// Identifiers.
 	for _, identifier := range identifiers {
 		if epub2 {
-			fmt.Fprintf(&opf, "    <dc:identifier id=\"%s\"", escape(identifier.ID))
+			fmt.Fprintf(&dc, "    <dc:identifier id=\"%s\"", escape(identifier.ID))
 			scheme := identifier.Scheme
 			if scheme == "" {
 				scheme = identifier.SchemeSystem
@@ -319,11 +321,11 @@ func Build(book Book) ([]byte, error) {
 			if scheme == "" && identifier.Work {
 				scheme = "work"
 			}
-			writeAttr(&opf, "opf:scheme", scheme)
-			fmt.Fprintf(&opf, ">%s</dc:identifier>\n", escape(identifier.Value))
+			writeAttr(&dc, "opf:scheme", scheme)
+			fmt.Fprintf(&dc, ">%s</dc:identifier>\n", escape(identifier.Value))
 			continue
 		}
-		fmt.Fprintf(&opf, "    <dc:identifier id=\"%s\">%s</dc:identifier>\n", escape(identifier.ID), escape(identifier.Value))
+		fmt.Fprintf(&dc, "    <dc:identifier id=\"%s\">%s</dc:identifier>\n", escape(identifier.ID), escape(identifier.Value))
 		scheme := identifier.Scheme
 		if scheme == "" {
 			if identifier.Work {
@@ -333,43 +335,43 @@ func Build(book Book) ([]byte, error) {
 			}
 		}
 		if scheme != "" || identifier.SchemeSystem != "" {
-			fmt.Fprintf(&opf, "    <meta refines=\"#%s\" property=\"identifier-type\"", escape(identifier.ID))
-			writeAttr(&opf, "scheme", identifier.SchemeSystem)
-			fmt.Fprintf(&opf, ">%s</meta>\n", escape(scheme))
+			fmt.Fprintf(&meta, "    <meta refines=\"#%s\" property=\"identifier-type\"", escape(identifier.ID))
+			writeAttr(&meta, "scheme", identifier.SchemeSystem)
+			fmt.Fprintf(&meta, ">%s</meta>\n", escape(scheme))
 		}
 	}
 
 	// Titles and refinements.
 	for _, title := range titles {
-		fmt.Fprintf(&opf, "    <dc:title id=\"%s\"", escape(title.ID))
+		fmt.Fprintf(&dc, "    <dc:title id=\"%s\"", escape(title.ID))
 		if epub2 {
-			writeAttr(&opf, "opf:file-as", title.FileAs)
+			writeAttr(&dc, "opf:file-as", title.FileAs)
 		}
-		writeAttr(&opf, "xml:lang", title.Language)
-		fmt.Fprintf(&opf, ">%s</dc:title>\n", escape(title.Text))
+		writeAttr(&dc, "xml:lang", title.Language)
+		fmt.Fprintf(&dc, ">%s</dc:title>\n", escape(title.Text))
 		if epub2 {
 			continue
 		}
-		writeRefinementMeta(&opf, title.ID, "title-type", "", "", title.Type)
-		writeRefinementMeta(&opf, title.ID, "file-as", "", "", title.FileAs)
+		writeRefinementMeta(&meta, title.ID, "title-type", "", "", title.Type)
+		writeRefinementMeta(&meta, title.ID, "file-as", "", "", title.FileAs)
 		if title.DisplaySeq > 0 {
-			writeRefinementMeta(&opf, title.ID, "display-seq", "", "", fmt.Sprintf("%d", title.DisplaySeq))
+			writeRefinementMeta(&meta, title.ID, "display-seq", "", "", fmt.Sprintf("%d", title.DisplaySeq))
 		}
 		for _, alternate := range title.AlternateScripts {
-			writeRefinementMeta(&opf, title.ID, "alternate-script", "", alternate.Language, alternate.Text)
+			writeRefinementMeta(&meta, title.ID, "alternate-script", "", alternate.Language, alternate.Text)
 		}
 	}
 
 	// Creators and contributors.
 	writePeople := func(element string, people []PersonSpec) {
 		for _, person := range people {
-			fmt.Fprintf(&opf, "    <dc:%s id=\"%s\"", element, escape(person.ID))
+			fmt.Fprintf(&dc, "    <dc:%s id=\"%s\"", element, escape(person.ID))
 			if epub2 {
-				writeAttr(&opf, "opf:role", person.Role)
-				writeAttr(&opf, "opf:file-as", person.FileAs)
+				writeAttr(&dc, "opf:role", person.Role)
+				writeAttr(&dc, "opf:file-as", person.FileAs)
 			}
-			writeAttr(&opf, "xml:lang", person.Language)
-			fmt.Fprintf(&opf, ">%s</dc:%s>\n", escape(person.Name), element)
+			writeAttr(&dc, "xml:lang", person.Language)
+			fmt.Fprintf(&dc, ">%s</dc:%s>\n", escape(person.Name), element)
 			if epub2 {
 				continue
 			}
@@ -378,11 +380,11 @@ func Build(book Book) ([]byte, error) {
 				if scheme == "" {
 					scheme = "marc:relators"
 				}
-				writeRefinementMeta(&opf, person.ID, "role", scheme, "", person.Role)
+				writeRefinementMeta(&meta, person.ID, "role", scheme, "", person.Role)
 			}
-			writeRefinementMeta(&opf, person.ID, "file-as", "", "", person.FileAs)
+			writeRefinementMeta(&meta, person.ID, "file-as", "", "", person.FileAs)
 			for _, alternate := range person.AlternateScripts {
-				writeRefinementMeta(&opf, person.ID, "alternate-script", "", alternate.Language, alternate.Text)
+				writeRefinementMeta(&meta, person.ID, "alternate-script", "", alternate.Language, alternate.Text)
 			}
 		}
 	}
@@ -392,58 +394,73 @@ func Build(book Book) ([]byte, error) {
 	// Dates.
 	for _, date := range dates {
 		if epub2 {
-			fmt.Fprintf(&opf, "    <dc:date id=\"%s\"", escape(date.ID))
-			writeAttr(&opf, "opf:event", date.Event)
-			fmt.Fprintf(&opf, ">%s</dc:date>\n", escape(date.Text))
+			fmt.Fprintf(&dc, "    <dc:date id=\"%s\"", escape(date.ID))
+			writeAttr(&dc, "opf:event", date.Event)
+			fmt.Fprintf(&dc, ">%s</dc:date>\n", escape(date.Text))
 			continue
 		}
-		fmt.Fprintf(&opf, "    <dc:date id=\"%s\">%s</dc:date>\n", escape(date.ID), escape(date.Text))
-		writeRefinementMeta(&opf, date.ID, "event", "", "", date.Event)
+		fmt.Fprintf(&dc, "    <dc:date id=\"%s\">%s</dc:date>\n", escape(date.ID), escape(date.Text))
+		writeRefinementMeta(&meta, date.ID, "event", "", "", date.Event)
 	}
 
 	for _, publisher := range book.Publishers {
-		fmt.Fprintf(&opf, "    <dc:publisher>%s</dc:publisher>\n", escape(publisher))
+		fmt.Fprintf(&dc, "    <dc:publisher>%s</dc:publisher>\n", escape(publisher))
 	}
 	for _, language := range languages {
-		fmt.Fprintf(&opf, "    <dc:language>%s</dc:language>\n", escape(language))
+		fmt.Fprintf(&dc, "    <dc:language>%s</dc:language>\n", escape(language))
 	}
 	for _, subject := range book.Subjects {
-		fmt.Fprintf(&opf, "    <dc:subject>%s</dc:subject>\n", escape(subject))
+		fmt.Fprintf(&dc, "    <dc:subject>%s</dc:subject>\n", escape(subject))
 	}
 	for _, rights := range book.Rights {
-		fmt.Fprintf(&opf, "    <dc:rights>%s</dc:rights>\n", escape(rights))
+		fmt.Fprintf(&dc, "    <dc:rights>%s</dc:rights>\n", escape(rights))
 	}
 	if book.Description != "" {
-		fmt.Fprintf(&opf, "    <dc:description>%s</dc:description>\n", escape(book.Description))
+		fmt.Fprintf(&dc, "    <dc:description>%s</dc:description>\n", escape(book.Description))
 	}
 
 	if book.PackageModified != "" {
 		if epub2 {
-			fmt.Fprintf(&opf, "    <meta name=\"dcterms:modified\" content=\"%s\"/>\n", escape(book.PackageModified))
+			fmt.Fprintf(&meta, "    <meta name=\"dcterms:modified\" content=\"%s\"/>\n", escape(book.PackageModified))
 		} else {
-			fmt.Fprintf(&opf, "    <meta property=\"dcterms:modified\">%s</meta>\n", escape(book.PackageModified))
+			fmt.Fprintf(&meta, "    <meta property=\"dcterms:modified\">%s</meta>\n", escape(book.PackageModified))
 		}
 	}
 
 	// Series memberships.
 	for _, membership := range series {
 		if epub2 || membership.Calibre {
-			fmt.Fprintf(&opf, "    <meta name=\"calibre:series\" content=\"%s\"/>\n", escape(membership.Name))
+			fmt.Fprintf(&meta, "    <meta name=\"calibre:series\" content=\"%s\"/>\n", escape(membership.Name))
 			if membership.Position != "" {
-				fmt.Fprintf(&opf, "    <meta name=\"calibre:series_index\" content=\"%s\"/>\n", escape(membership.Position))
+				fmt.Fprintf(&meta, "    <meta name=\"calibre:series_index\" content=\"%s\"/>\n", escape(membership.Position))
 			}
 			continue
 		}
-		fmt.Fprintf(&opf, "    <meta property=\"belongs-to-collection\" id=\"%s\">%s</meta>\n",
+		fmt.Fprintf(&meta, "    <meta property=\"belongs-to-collection\" id=\"%s\">%s</meta>\n",
 			escape(membership.ID), escape(membership.Name))
-		writeRefinementMeta(&opf, membership.ID, "collection-type", "", "", membership.Type)
-		writeRefinementMeta(&opf, membership.ID, "group-position", "", "", membership.Position)
+		writeRefinementMeta(&meta, membership.ID, "collection-type", "", "", membership.Type)
+		writeRefinementMeta(&meta, membership.ID, "group-position", "", "", membership.Position)
 	}
 
 	for _, coverID := range coverMetaIDs {
-		fmt.Fprintf(&opf, "    <meta name=\"cover\" content=\"%s\"/>\n", escape(coverID))
+		fmt.Fprintf(&meta, "    <meta name=\"cover\" content=\"%s\"/>\n", escape(coverID))
 	}
 
+	if book.LegacyMetadataWrappers {
+		if dc.Len() > 0 {
+			opf.WriteString("    <dc-metadata>\n")
+			opf.WriteString(dc.String())
+			opf.WriteString("    </dc-metadata>\n")
+		}
+		if meta.Len() > 0 {
+			opf.WriteString("    <x-metadata>\n")
+			opf.WriteString(meta.String())
+			opf.WriteString("    </x-metadata>\n")
+		}
+	} else {
+		opf.WriteString(dc.String())
+		opf.WriteString(meta.String())
+	}
 	opf.WriteString("  </metadata>\n")
 	opf.WriteString("  <manifest>\n")
 	opf.WriteString("    <item id=\"chapter\" href=\"chapter.xhtml\" media-type=\"application/xhtml+xml\"/>\n")

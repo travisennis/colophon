@@ -200,13 +200,13 @@ After the first scan, a new edition gets the time Colophon discovers it, even if
 
 ## Metadata and downloads
 
-At startup the server resolves `META-INF/container.xml`, reads the declared package document and manifest relative to it, and builds an immutable snapshot with title, creators, public edition ID, modification time and a verified source reference. EPUB 3 refinements and EPUB 2 legacy attributes are preserved separately from derived display values:
+At startup the server resolves `META-INF/container.xml`, reads the declared package document and manifest relative to it, and builds an immutable snapshot with title, creators, public edition ID, modification time and a verified source reference. EPUB 3 refinements, EPUB 2 legacy attributes and legacy `<dc-metadata>`/`<x-metadata>` wrappers are preserved separately from derived display values:
 
-- ordered titles keep main, subtitle, alternate-script, language, file-as and display-sequence values; display adds compatible explicitly labeled subtitles to the main title. Search includes every variant, including translations;
+- ordered titles keep main, subtitle, alternate-script, language, file-as and display-sequence values; display pairs compatible explicitly labeled subtitles with the selected main title using display sequence before document order, never attaching another main title's subtitle. Search includes every variant, including translations;
 - creators and contributors stay separate with roles, sort names and alternate scripts; a translator remains a contributor;
 - all identifiers retain schemes, the package primary identifier and work references, distinct from Colophon's opaque edition ID;
 - dates retain original text and year, month, day or full-timestamp precision, while package modification and filesystem modification remain separate fields;
-- EPUB 3 collection memberships resolve `collection-type` and `group-position` by refinement target, with Calibre pairs as fallback, numeric decimal positions, blank unnumbered memberships and conflict warnings;
+- EPUB 3 collection memberships resolve `collection-type` and `group-position` by refinement target, with Calibre pairs as fallback, including Calibre positions for an unnumbered same-named EPUB 3 series, numeric decimal positions, blank unnumbered memberships and conflict warnings;
 - publisher, multiple languages, rights, subjects and plain-text descriptions are retained;
 - cover references prefer a declared EPUB 3 `cover-image`, then the EPUB 2 cover ID, then a supported guide cover, trying later candidates if an earlier cover is unusable;
 - container, package and cover-page XML accept UTF-8, UTF-16 with or without a BOM, and encodings declared in the XML prolog, while unknown or malformed encodings fail cleanly;

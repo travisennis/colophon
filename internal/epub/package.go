@@ -241,6 +241,8 @@ func parseMetadata(dec *xml.Decoder, start xml.StartElement, packageLang string)
 
 	var elems []rawElement
 	var metas []rawMeta
+	activeLang := baseLang
+	var wrapperLangs []string
 	for {
 		tok, err := dec.Token()
 		if err == io.EOF {
@@ -253,6 +255,11 @@ func parseMetadata(dec *xml.Decoder, start xml.StartElement, packageLang string)
 		case xml.StartElement:
 			attrs := collectAttrs(t.Attr)
 			explicitLang := strings.TrimSpace(attrs["lang"])
+			if isLegacyMetadataWrapper(t.Name.Local) {
+				wrapperLangs = append(wrapperLangs, activeLang)
+				activeLang = firstNonEmpty(explicitLang, activeLang)
+				continue
+			}
 			text, err := readElementText(dec)
 			if err != nil {
 				return nil, nil, err
@@ -276,14 +283,22 @@ func parseMetadata(dec *xml.Decoder, start xml.StartElement, packageLang string)
 					Space:    t.Name.Space,
 					ID:       strings.TrimSpace(attrs["id"]),
 					Text:     text,
-					Language: firstNonEmpty(explicitLang, baseLang),
+					Language: firstNonEmpty(explicitLang, activeLang),
 					Attrs:    attrs,
 				})
 			}
 		case xml.EndElement:
-			return elems, metas, nil
+			if len(wrapperLangs) == 0 {
+				return elems, metas, nil
+			}
+			activeLang = wrapperLangs[len(wrapperLangs)-1]
+			wrapperLangs = wrapperLangs[:len(wrapperLangs)-1]
 		}
 	}
+}
+
+func isLegacyMetadataWrapper(local string) bool {
+	return local == "dc-metadata" || local == "x-metadata"
 }
 
 // readElementText consumes the remainder of an element and returns its text
@@ -592,8 +607,9 @@ func resolvePublication(pub *Publication, elems []rawElement, metas []rawMeta, m
 		}
 		pub.Titles = append(pub.Titles, title)
 	}
-	if selected, ok := selectDisplayTitle(pub.Titles, pub.Languages); ok {
-		pub.Title = displayTitle(selected, pub.Titles, pub.Language)
+	if selectedIndex, ok := selectDisplayTitle(pub.Titles, pub.Languages); ok {
+		selected := pub.Titles[selectedIndex]
+		pub.Title = displayTitle(selectedIndex, pub.Titles, pub.Language)
 		pub.TitleSort = firstNonEmpty(selected.FileAs, calibreTitleSort, selected.Text)
 	}
 	if pub.TitleSort == "" {
@@ -789,17 +805,23 @@ func resolvePublication(pub *Publication, elems []rawElement, metas []rawMeta, m
 			series = append(series, calibre)
 		} else {
 			hasSeriesType := false
-			for _, membership := range epub3Series {
-				if membership.Type == "" || strings.EqualFold(membership.Type, "series") {
-					hasSeriesType = true
-					break
+			for i := range series {
+				membership := &series[i]
+				if membership.Type != "" && !strings.EqualFold(membership.Type, "series") {
+					continue
+				}
+				hasSeriesType = true
+				if !membership.HasPosition && calibre.HasPosition && strings.EqualFold(membership.Name, calibre.Name) {
+					membership.PositionRaw = calibre.PositionRaw
+					membership.Position = calibre.Position
+					membership.HasPosition = true
 				}
 			}
 			if !hasSeriesType {
 				// Only set/collection memberships exist, so Calibre can supply
 				// the series membership without replacing them.
 				series = append(series, calibre)
-			} else if calibreSeriesConflicts(epub3Series, calibre) {
+			} else if calibreSeriesConflicts(series, calibre) {
 				warnings.addf("conflicting series metadata: EPUB 3 %s vs Calibre %s",
 					describeSeriesList(epub3Series), describeSeries(calibre))
 			}
@@ -962,30 +984,38 @@ func mediaTypeForPath(p string) string {
 }
 
 // displayTitle joins only explicitly labeled subtitles compatible with the
-// selected main title. Keep translations and other variants in Titles.
-func displayTitle(main Title, titles []Title, language string) string {
+// selected main title. Subtitles are paired with the main title that precedes
+// them in display order, using explicit display sequences before document
+// order. Keep translations and other variants in Titles.
+func displayTitle(mainIndex int, titles []Title, language string) string {
+	if mainIndex < 0 || mainIndex >= len(titles) {
+		return ""
+	}
+	main := titles[mainIndex]
 	if main.Type != "main" && main.Type != "" {
 		return main.Text
 	}
 	lang := firstNonEmpty(main.Language, language)
-	var subtitles []Title
-	for _, t := range titles {
+	order := titleDisplayOrder(titles)
+	mainPos := -1
+	for pos, index := range order {
+		if index == mainIndex {
+			mainPos = pos
+			break
+		}
+	}
+	if mainPos < 0 {
+		return main.Text
+	}
+	parts := []string{main.Text}
+	for _, index := range order[mainPos+1:] {
+		t := titles[index]
+		if t.Type == "main" || t.Type == "" {
+			break
+		}
 		if t.Type != "subtitle" || (t.Language != "" && !languageMatches(t.Language, lang)) {
 			continue
 		}
-		subtitles = append(subtitles, t)
-	}
-	if len(subtitles) == 0 {
-		return main.Text
-	}
-	slices.SortStableFunc(subtitles, func(a, b Title) int {
-		if a.DisplaySeq == 0 || b.DisplaySeq == 0 {
-			return b.DisplaySeq - a.DisplaySeq
-		}
-		return a.DisplaySeq - b.DisplaySeq
-	})
-	parts := []string{main.Text}
-	for _, t := range subtitles {
 		if !strings.HasSuffix(main.Text, ": "+t.Text) {
 			parts = appendUnique(parts, t.Text)
 		}
@@ -993,9 +1023,35 @@ func displayTitle(main Title, titles []Title, language string) string {
 	return strings.Join(parts, ": ")
 }
 
-func selectDisplayTitle(titles []Title, languages []string) (Title, bool) {
+// titleDisplayOrder returns title indices ordered by explicit display sequence
+// before document order. Titles without a sequence retain document order among
+// themselves and follow explicitly sequenced titles.
+func titleDisplayOrder(titles []Title) []int {
+	order := make([]int, len(titles))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int {
+		left, right := titles[a].DisplaySeq, titles[b].DisplaySeq
+		switch {
+		case left > 0 && right == 0:
+			return -1
+		case left == 0 && right > 0:
+			return 1
+		case left < right:
+			return -1
+		case left > right:
+			return 1
+		default:
+			return 0
+		}
+	})
+	return order
+}
+
+func selectDisplayTitle(titles []Title, languages []string) (int, bool) {
 	if len(titles) == 0 {
-		return Title{}, false
+		return 0, false
 	}
 	indices := make([]int, 0, len(titles))
 	for i, title := range titles {
@@ -1049,7 +1105,7 @@ func selectDisplayTitle(titles []Title, languages []string) (Title, bool) {
 			}
 		}
 	}
-	return titles[best], true
+	return best, true
 }
 
 func languageMatchesAny(language string, languages []string) bool {
