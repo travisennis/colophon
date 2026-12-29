@@ -11,6 +11,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/travisennis/colophon/internal/epub/epubtest"
+	"golang.org/x/image/bmp"
 )
 
 func TestCoverPageReferences(t *testing.T) {
@@ -182,8 +183,68 @@ func TestCoverPixelBound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := CoverData(bytes.NewReader(archive), int64(len(archive)), Cover{Path: "OEBPS/art.png"}); err != errCover {
+	if _, err := CoverData(bytes.NewReader(archive), int64(len(archive)), Cover{Path: "OEBPS/art.png"}); !errors.Is(err, errCover) {
 		t.Fatalf("pixel limit error = %v", err)
+	}
+}
+
+func TestCoverDataFailuresWrapErrCover(t *testing.T) {
+	var bmpImage bytes.Buffer
+	if err := bmp.Encode(&bmpImage, image.NewGray(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatal(err)
+	}
+	archive := func(t *testing.T, files ...epubtest.File) []byte {
+		t.Helper()
+		data, err := epubtest.Build(epubtest.Book{Title: "Cover", ExtraFiles: files})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	tests := []struct {
+		name    string
+		archive []byte
+		cover   Cover
+	}{
+		{
+			name:    "missing entry",
+			archive: archive(t),
+			cover:   Cover{Path: "OEBPS/missing.png"},
+		},
+		{
+			name: "oversized entry",
+			archive: archive(t, epubtest.File{
+				Name: "OEBPS/cover.png",
+				Body: string(make([]byte, maxCoverBytes+1)),
+			}),
+			cover: Cover{Path: "OEBPS/cover.png"},
+		},
+		{
+			name: "invalid document",
+			archive: archive(t, epubtest.File{
+				Name: "OEBPS/cover.xhtml",
+				Body: `<html xmlns="http://www.w3.org/1999/xhtml"><body>No image</body></html>`,
+			}),
+			cover: Cover{Path: "OEBPS/cover.xhtml", MediaType: "application/xhtml+xml"},
+		},
+		{
+			name: "unsupported image",
+			archive: archive(t, epubtest.File{
+				Name: "OEBPS/art.bmp",
+				Body: bmpImage.String(),
+			}),
+			cover: Cover{Path: "OEBPS/art.bmp"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := CoverData(bytes.NewReader(tt.archive), int64(len(tt.archive)), tt.cover); !errors.Is(err, errCover) {
+				t.Fatalf("CoverData error = %v, want errCover", err)
+			}
+		})
+	}
+	if _, err := CoverData(bytes.NewReader([]byte("not a ZIP archive")), int64(len("not a ZIP archive")), Cover{Path: "cover.png"}); !errors.Is(err, errCover) {
+		t.Fatalf("malformed ZIP error = %v, want errCover", err)
 	}
 }
 

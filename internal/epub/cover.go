@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"html"
 	"image"
 	_ "image/gif"
@@ -30,39 +31,59 @@ var htmlVoidElements = []string{
 	"link", "meta", "param", "source", "track", "wbr",
 }
 
+// CoverData returns the cover image bytes for cover.
+//
+// Every failure satisfies errors.Is(err, errCover), including archive and ZIP
+// failures, missing or oversized entries, invalid cover documents, and
+// unsupported or oversized images. Errors may wrap internal detail.
 // CoverData checks the image header before any full raster allocation.
 func CoverData(r io.ReaderAt, size int64, cover Cover) ([]byte, error) {
 	if err := checkArchiveEntryLimit(r, size); err != nil {
-		return nil, errCover
+		return nil, coverError(err)
 	}
 	z, err := zip.NewReader(r, size)
-	if err != nil || len(z.File) > MaxArchiveEntries {
-		return nil, errCover
+	if err != nil {
+		return nil, coverError(err)
+	}
+	if len(z.File) > MaxArchiveEntries {
+		return nil, coverError(fmt.Errorf("archive has %d entries (limit %d)", len(z.File), MaxArchiveEntries))
 	}
 	name := cover.Path
 	if coverIsDocument(cover) {
 		doc, err := readEntry(z, name)
 		if err != nil {
-			return nil, err
+			return nil, coverError(err)
 		}
 		name, err = coverImagePath(doc, path.Dir(name))
 		if err != nil {
-			return nil, err
+			return nil, coverError(err)
 		}
 	}
 	data, err := readResource(z, name, maxCoverBytes)
 	if err != nil {
-		return nil, err
+		return nil, coverError(err)
 	}
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > maxCoverEdge || cfg.Height > maxCoverEdge || cfg.Width*cfg.Height > maxCoverPixels {
-		return nil, errCover
+	if err != nil {
+		return nil, coverError(err)
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > maxCoverEdge || cfg.Height > maxCoverEdge || cfg.Width*cfg.Height > maxCoverPixels {
+		return nil, coverError(errors.New("cover dimensions exceed limits"))
 	}
 	switch format {
 	case "jpeg", "png", "gif", "webp":
 		return data, nil
 	}
-	return nil, errCover
+	return nil, coverError(fmt.Errorf("unsupported cover image format %q", format))
+}
+
+// coverError guarantees the CoverData error contract while retaining internal
+// detail for diagnostics.
+func coverError(err error) error {
+	if errors.Is(err, errCover) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", errCover, err)
 }
 
 func coverIsDocument(cover Cover) bool {
