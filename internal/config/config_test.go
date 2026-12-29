@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -411,6 +412,77 @@ func TestLoadMissingFile(t *testing.T) {
 	if got != (config.Config{}) {
 		t.Fatalf("Load returned %+v on error, want zero Config", got)
 	}
+}
+
+func assertErrorOmitsPath(t *testing.T, err error, paths ...string) {
+	t.Helper()
+	for _, path := range paths {
+		if strings.Contains(err.Error(), path) {
+			t.Fatalf("error leaked path %q: %v", path, err)
+		}
+	}
+}
+
+func TestLoadErrorsOmitPaths(t *testing.T) {
+	t.Run("missing", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "missing.json")
+		_, err := config.Load(path)
+		if !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("error = %v, want os.ErrNotExist", err)
+		}
+		assertErrorOmitsPath(t, err, dir, path)
+	})
+	t.Run("non-directory parent", func(t *testing.T) {
+		dir := t.TempDir()
+		parent := filepath.Join(dir, "colophon")
+		if err := os.WriteFile(parent, []byte("not a directory"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(parent, "colophon.json")
+		_, err := config.Load(path)
+		if !errors.Is(err, syscall.ENOTDIR) {
+			t.Fatalf("error = %v, want syscall.ENOTDIR", err)
+		}
+		if !config.IsNotExist(err) {
+			t.Fatalf("IsNotExist(%v) = false, want true", err)
+		}
+		assertErrorOmitsPath(t, err, dir, parent, path)
+	})
+	t.Run("permission", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root bypasses file permissions")
+		}
+		dir := t.TempDir()
+		path := writeFile(t, filepath.Join(dir, "config.json"), []byte("{}"))
+		if err := os.Chmod(path, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(path, 0o600) })
+		_, err := config.Load(path)
+		if !errors.Is(err, os.ErrPermission) {
+			t.Fatalf("error = %v, want os.ErrPermission", err)
+		}
+		assertErrorOmitsPath(t, err, dir, path)
+	})
+	t.Run("parse", func(t *testing.T) {
+		dir := t.TempDir()
+		path := writeFile(t, filepath.Join(dir, "config.json"), []byte(`{"extra":"x"}`))
+		_, err := config.Load(path)
+		if err == nil || err.Error() != `config: unknown key "extra"` {
+			t.Fatalf("error = %v, want parse error without path", err)
+		}
+		assertErrorOmitsPath(t, err, dir, path)
+	})
+	t.Run("malformed parse", func(t *testing.T) {
+		dir := t.TempDir()
+		path := writeFile(t, filepath.Join(dir, "config.json"), []byte("{"))
+		_, err := config.Load(path)
+		if err == nil || err.Error() != "config: malformed JSON" {
+			t.Fatalf("error = %v, want malformed JSON without path", err)
+		}
+		assertErrorOmitsPath(t, err, dir, path)
+	})
 }
 
 func TestDefaultPathUsesHomeDotConfig(t *testing.T) {

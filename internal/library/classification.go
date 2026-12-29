@@ -62,7 +62,7 @@ func (s *classifications) poll(initial bool, out io.Writer) bool {
 	}
 	old := s.table
 	cfg, err := config.Load(s.configFile)
-	if errors.Is(err, os.ErrNotExist) {
+	if config.IsNotExist(err) {
 		err = nil
 	}
 	readingChanged := s.reading.poll(cfg.Reading, initial, out)

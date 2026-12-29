@@ -74,7 +74,7 @@ Running `colophon DIRECTORY` without a configuration file uses the EPUBs alone. 
 
 For other layouts, create a local JSON file such as `colophon.local.json`. All keys are optional. Paths resolve relative to the configuration file. Explicit command-line flags override the corresponding settings.
 
-Without `-config`, Colophon reads `colophon/colophon.json` from the user config directory when that file exists: `$XDG_CONFIG_HOME/colophon/colophon.json` when `XDG_CONFIG_HOME` is set to an absolute path, and `~/.config/colophon/colophon.json` otherwise, including on macOS. An explicit `-config` path takes precedence over the default file, and an explicitly empty `-config ""` disables configuration instead of loading the default. A missing default file means no configuration, and creating it while the server is running takes effect on a later poll. An invalid default file stops startup. Relative paths in the default file resolve against its directory.
+Without `-config`, Colophon reads `colophon/colophon.json` from the user config directory when that file exists: `$XDG_CONFIG_HOME/colophon/colophon.json` when `XDG_CONFIG_HOME` is set to an absolute path, and `~/.config/colophon/colophon.json` otherwise, including on macOS. An explicit `-config` path takes precedence over the default file, and an explicitly empty `-config ""` disables configuration instead of loading the default. A missing default file, or a non-directory `colophon` parent directory, means no configuration, and creating it while the server is running takes effect on a later poll. An invalid default file stops startup. Relative paths in the default file resolve against its directory.
 
 ```json
 {

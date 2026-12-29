@@ -372,6 +372,33 @@ func waitForLine(t *testing.T, out *safeBuffer, prefix string, timeout time.Dura
 	}
 }
 
+func TestDefaultConfigNonDirectoryParentIsOptional(t *testing.T) {
+	home, books := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	if err := os.MkdirAll(filepath.Join(home, ".config"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	parent := filepath.Join(home, ".config", "colophon")
+	if err := os.WriteFile(parent, []byte("not a directory"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := run(t.Context(), []string{"-check", "-json", books}, &out); err != nil {
+		t.Fatalf("implicit default config under a non-directory parent failed: %v", err)
+	}
+	explicit := filepath.Join(parent, "colophon.json")
+	err := run(t.Context(), []string{"-config", explicit, "-check", books}, io.Discard)
+	if err == nil {
+		t.Fatal("explicit config under a non-directory parent was accepted")
+	}
+	for _, leak := range []string{home, parent, explicit} {
+		if strings.Contains(err.Error(), leak) {
+			t.Fatalf("explicit config error leaked path %q: %v", leak, err)
+		}
+	}
+}
+
 func TestConfigCheckAndFlagPrecedence(t *testing.T) {
 	state, books := t.TempDir(), t.TempDir()
 	config := filepath.Join(state, "settings.json")
@@ -563,6 +590,27 @@ func TestExplicitEmptyConfigDisablesDefault(t *testing.T) {
 }
 
 func TestStartupFailuresPrintNoURLsAndHidePaths(t *testing.T) {
+	t.Run("malformed config file", func(t *testing.T) {
+		isolateConfig(t)
+		books, state := t.TempDir(), t.TempDir()
+		cfg := filepath.Join(state, "colophon.json")
+		if err := os.WriteFile(cfg, []byte("{"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		err := run(t.Context(), []string{"-config", cfg, "-listen", "127.0.0.1:0", "-cache-dir", filepath.Join(t.TempDir(), "cache"), books}, &out)
+		if err == nil {
+			t.Fatal("run succeeded with a malformed config")
+		}
+		if out.Len() != 0 {
+			t.Fatalf("startup failure printed output: %q", out.String())
+		}
+		for _, leak := range []string{state, cfg} {
+			if strings.Contains(err.Error(), leak) {
+				t.Fatalf("startup error leaked config path %q: %v", leak, err)
+			}
+		}
+	})
 	t.Run("missing library root", func(t *testing.T) {
 		isolateConfig(t)
 		parent := t.TempDir()
@@ -666,6 +714,13 @@ func TestDefaultConfigCreatedWhileRunning(t *testing.T) {
 	home, books, cache := t.TempDir(), t.TempDir(), t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", "")
+	configDir := filepath.Join(home, ".config", "colophon")
+	if err := os.MkdirAll(filepath.Dir(configDir), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configDir, []byte("not a directory"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	book, err := epubtest.Build(epubtest.Book{Title: "Live Default Config"})
 	if err != nil {
 		t.Fatal(err)
@@ -706,7 +761,9 @@ func TestDefaultConfigCreatedWhileRunning(t *testing.T) {
 		t.Fatalf("absent default config produced errors: %q", logs)
 	}
 
-	configDir := filepath.Join(home, ".config", "colophon")
+	if err := os.Remove(configDir); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.MkdirAll(configDir, 0700); err != nil {
 		t.Fatal(err)
 	}

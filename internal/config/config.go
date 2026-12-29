@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 )
@@ -55,6 +56,12 @@ type Config struct {
 	LibraryCSV     string
 }
 
+// IsNotExist reports whether err indicates that the configuration path is
+// absent, including when one of its parent components is not a directory.
+func IsNotExist(err error) bool {
+	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+}
+
 // Load reads and validates the configuration file at path. An empty path
 // returns the zero Config. All paths resolve relative to the configuration file.
 func Load(path string) (Config, error) {
@@ -63,19 +70,19 @@ func Load(path string) (Config, error) {
 	}
 	absPath, err := filepath.Abs(path)
 	if err != nil {
-		return Config{}, fmt.Errorf("config: resolve path: %w", err)
+		return Config{}, fmt.Errorf("config: resolve path: %w", sanitizePathError(err))
 	}
 	const maxSize = 64 << 10
 	info, err := os.Stat(absPath)
 	if err != nil {
-		return Config{}, fmt.Errorf("config: %w", err)
+		return Config{}, fmt.Errorf("config: %w", sanitizePathError(err))
 	}
 	if !info.Mode().IsRegular() || info.Size() > maxSize {
 		return Config{}, errors.New("config must be a regular file of at most 64 KiB")
 	}
 	f, err := os.Open(absPath)
 	if err != nil {
-		return Config{}, fmt.Errorf("config: %w", err)
+		return Config{}, fmt.Errorf("config: %w", sanitizePathError(err))
 	}
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, maxSize+1))
@@ -83,11 +90,11 @@ func Load(path string) (Config, error) {
 		return Config{}, errors.New("config exceeds 64 KiB")
 	}
 	if err != nil {
-		return Config{}, fmt.Errorf("config: %w", err)
+		return Config{}, fmt.Errorf("config: %w", sanitizePathError(err))
 	}
 	cfg, err := parse(data)
 	if err != nil {
-		return Config{}, fmt.Errorf("config %s: %w", path, err)
+		return Config{}, fmt.Errorf("config: %w", err)
 	}
 	baseDir := filepath.Dir(absPath)
 	if cfg.CacheDir != "" {
@@ -231,4 +238,14 @@ func resolvePath(baseDir, value string) string {
 		return filepath.Clean(value)
 	}
 	return filepath.Join(baseDir, value)
+}
+
+// sanitizePathError removes filesystem locations from *os.PathError values
+// while preserving the underlying error for errors.Is checks.
+func sanitizePathError(err error) error {
+	var pathErr *os.PathError
+	if errors.As(err, &pathErr) {
+		return pathErr.Err
+	}
+	return err
 }
