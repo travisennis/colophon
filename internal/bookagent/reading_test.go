@@ -64,6 +64,7 @@ func TestReadingEventLimit(t *testing.T) {
 		"history":   {"title,author,publication_year,isbn,date_read\n", "T%d,A,,,\n"},
 		"set-aside": {"title,author,isbn,date_stopped,reason\n", "T%d,A,,,\n"},
 		"ratings":   {"title,author,rating,rated_on\n", "T%d,A,4,\n"},
+		"shortlist": {"filename,note\n", "Book%d.epub,note\n"},
 	}
 	build := func(header, row string, count int) []byte {
 		var b strings.Builder
@@ -79,8 +80,11 @@ func TestReadingEventLimit(t *testing.T) {
 			if err := records.Parse(kind, build(format.header, format.row, maxReadingEvents)); err != nil {
 				t.Fatalf("at limit: %v", err)
 			}
+			if kind == "shortlist" && len(records.Shortlist) != maxReadingEvents {
+				t.Fatalf("shortlist entries = %d, want %d", len(records.Shortlist), maxReadingEvents)
+			}
 			if err := records.Parse(kind, build(format.header, format.row, maxReadingEvents+1)); err == nil {
-				t.Fatalf("accepted %d events", maxReadingEvents+1)
+				t.Fatalf("accepted %d rows", maxReadingEvents+1)
 			}
 		})
 	}

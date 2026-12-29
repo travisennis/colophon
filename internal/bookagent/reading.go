@@ -28,8 +28,9 @@ type Records struct {
 
 var errReading = errors.New("invalid reading data")
 
-// maxReadingEvents bounds each history, set-aside and ratings source so event
-// projection work stays bounded.
+// maxReadingEvents bounds rows parsed from each history, set-aside, ratings
+// and shortlist source so event projection and shortlist lookup work stays
+// bounded.
 const maxReadingEvents = 10_000
 
 // EventIndex maps normalized event identities to positions in an event slice.
@@ -144,6 +145,7 @@ func (r *Records) Parse(kind string, data []byte) error {
 	}
 	var events []Event
 	seen := map[string]bool{}
+	rows := 0
 	for {
 		row, err := reader.Read()
 		if err == io.EOF {
@@ -152,6 +154,10 @@ func (r *Records) Parse(kind string, data []byte) error {
 		if err != nil {
 			return errReading
 		}
+		if rows >= maxReadingEvents {
+			return errReading
+		}
+		rows++
 		get := func(k string) string {
 			if i, ok := cols[k]; ok {
 				return row[i]
@@ -165,9 +171,6 @@ func (r *Records) Parse(kind string, data []byte) error {
 			}
 			seen[strings.Clone(name)] = true
 			continue
-		}
-		if len(events) >= maxReadingEvents {
-			return errReading
 		}
 		title, author, id := get("title"), get("author"), get("isbn")
 		if strings.TrimSpace(title) == "" && strings.TrimSpace(id) == "" {

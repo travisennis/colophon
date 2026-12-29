@@ -2,6 +2,7 @@ package library
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -177,6 +178,29 @@ func TestConfirmedSetAsideTakesPrecedence(t *testing.T) {
 	both := &Reading{Stopped: true, PossibleStop: true}
 	if both.Has(Uncertain) || strings.Contains(both.Summary(), "Possible set-aside") || !strings.Contains(both.Summary(), "Set aside") {
 		t.Fatalf("manual precedence summary = %q", both.Summary())
+	}
+}
+
+func TestOversizedShortlistDefersReadingRefresh(t *testing.T) {
+	dir := t.TempDir()
+	var shortlist strings.Builder
+	shortlist.WriteString("filename,note\n")
+	for i := 0; i <= 10_000; i++ {
+		fmt.Fprintf(&shortlist, "book%d.epub,note\n", i)
+	}
+	path := filepath.Join(dir, "shortlist")
+	putFile(t, path, shortlist.String())
+	cfg := config.Reading{ShortlistCSV: path, ExposeReading: "shortlist"}
+	if err := CheckReading(cfg); err == nil || err.Error() != "invalid reading source" {
+		t.Fatalf("CheckReading error = %v, want invalid reading source", err)
+	}
+	var out bytes.Buffer
+	source := new(readingSource)
+	if source.poll(cfg, true, &out) || source.records != nil {
+		t.Fatal("oversized shortlist was accepted")
+	}
+	if !strings.Contains(out.String(), "reading refresh deferred") {
+		t.Fatalf("poll output = %q, want deferred message", out.String())
 	}
 }
 
