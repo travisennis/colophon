@@ -3,6 +3,7 @@ package epub_test
 import (
 	"bytes"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -390,6 +391,24 @@ func TestSubtitlePairingByDisplaySequence(t *testing.T) {
 			t.Fatalf("title = %q", pub.Title)
 		}
 	})
+
+	t.Run("duplicate subtitles keep first-seen order", func(t *testing.T) {
+		pub, warnings := readBook(t, epubtest.Book{
+			Language: "en",
+			Titles: []epubtest.TitleSpec{
+				{ID: "main", Text: "Book A", Type: "main", Language: "en", DisplaySeq: 1},
+				{ID: "sub-1", Text: "Sub A1", Type: "subtitle", Language: "en", DisplaySeq: 2},
+				{ID: "sub-2", Text: "Sub A2", Type: "subtitle", Language: "en", DisplaySeq: 3},
+				{ID: "sub-1-dup", Text: "Sub A1", Type: "subtitle", Language: "en", DisplaySeq: 4},
+			},
+		})
+		if len(warnings) != 0 {
+			t.Fatalf("warnings = %v", warnings)
+		}
+		if pub.Title != "Book A: Sub A1: Sub A2" {
+			t.Fatalf("title = %q", pub.Title)
+		}
+	})
 }
 
 func TestEPUB3MultipleIdentifiersAndWorkReference(t *testing.T) {
@@ -422,6 +441,94 @@ func TestEPUB3MultipleIdentifiersAndWorkReference(t *testing.T) {
 	}
 	if len(pub.WorkReferences) != 1 || pub.WorkReferences[0] != "urn:work:abc" {
 		t.Fatalf("work references = %v", pub.WorkReferences)
+	}
+}
+
+func TestWorkReferencesDedupePreserveFirstSeenOrder(t *testing.T) {
+	opf := `<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Work Dedupe</dc:title><dc:identifier id="uid">urn:uuid:work-dedupe</dc:identifier><meta property="work">urn:work:alpha</meta><meta property="dcterms:isversionof">urn:work:beta</meta><meta property="schema:exampleofwork">urn:work:alpha</meta><meta property="work">urn:work:gamma</meta><dc:identifier id="work-b">urn:work:beta</dc:identifier><dc:identifier id="work-a">urn:work:alpha</dc:identifier><dc:identifier id="work-d">urn:work:delta</dc:identifier><dc:identifier id="work-g">urn:work:gamma</dc:identifier></metadata><manifest><item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest></package>`
+	pub, warnings := readCoverOPF(t, opf)
+	if len(warnings) != 0 {
+		t.Fatalf("warnings = %v", warnings)
+	}
+	want := []string{"urn:work:alpha", "urn:work:beta", "urn:work:gamma", "urn:work:delta"}
+	if !slices.Equal(pub.WorkReferences, want) {
+		t.Fatalf("work references = %v, want %v", pub.WorkReferences, want)
+	}
+}
+
+func workReferenceOPF(count int) string {
+	var opf strings.Builder
+	opf.WriteString(`<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Work Refs</dc:title><dc:identifier id="uid">urn:uuid:work-refs</dc:identifier>`)
+	for i := 0; i < count; i++ {
+		fmt.Fprintf(&opf, `<meta property="work">urn:work:%d</meta>`, i)
+	}
+	opf.WriteString(`</metadata><manifest><item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest></package>`)
+	return opf.String()
+}
+
+func workReferenceEPUB(tb testing.TB, count int) []byte {
+	tb.Helper()
+	return makeZip(tb, []zipEntry{
+		{name: "mimetype", body: "application/epub+zip"},
+		{name: "META-INF/container.xml", body: coverTestContainer},
+		{name: "OEBPS/content.opf", body: workReferenceOPF(count)},
+	})
+}
+
+func TestWorkReferenceDedupeScalesWithLargeOPF(t *testing.T) {
+	measure := func(count int) time.Duration {
+		data := workReferenceEPUB(t, count)
+		var best time.Duration
+		for run := 0; run < 3; run++ {
+			start := time.Now()
+			pub, warnings, err := epub.Read(bytes.NewReader(data), int64(len(data)))
+			elapsed := time.Since(start)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(warnings) != 0 {
+				t.Fatalf("warnings = %v", warnings)
+			}
+			if len(pub.WorkReferences) != count {
+				t.Fatalf("work reference count = %d, want %d", len(pub.WorkReferences), count)
+			}
+			if run == 0 || elapsed < best {
+				best = elapsed
+			}
+		}
+		return best
+	}
+
+	const smallCount = 4000
+	const largeCount = 32000
+	small := measure(smallCount)
+	large := measure(largeCount)
+	// The input grows 8x; quadratic dedupe grows about 64x. Allow generous
+	// linear overhead while still catching a return to quadratic scans.
+	if large > 16*small+100*time.Millisecond {
+		t.Fatalf("large OPF parse took %s vs %s for 1/8 metadata; expected near-linear scaling", large, small)
+	}
+}
+
+func BenchmarkWorkReferenceDedupe(b *testing.B) {
+	for _, count := range []int{2000, 8000, 16000} {
+		b.Run(fmt.Sprintf("metas=%d", count), func(b *testing.B) {
+			data := workReferenceEPUB(b, count)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				pub, warnings, err := epub.Read(bytes.NewReader(data), int64(len(data)))
+				if err != nil {
+					b.Fatal(err)
+				}
+				if len(warnings) != 0 {
+					b.Fatalf("warnings = %v", warnings)
+				}
+				if len(pub.WorkReferences) != count {
+					b.Fatalf("work reference count = %d, want %d", len(pub.WorkReferences), count)
+				}
+			}
+		})
 	}
 }
 

@@ -103,6 +103,22 @@ type warningSet struct {
 	dropped  bool
 }
 
+type uniqueStrings struct {
+	values []string
+	seen   map[string]struct{}
+}
+
+func (u *uniqueStrings) add(value string) {
+	if u.seen == nil {
+		u.seen = make(map[string]struct{})
+	}
+	if _, exists := u.seen[value]; exists {
+		return
+	}
+	u.seen[value] = struct{}{}
+	u.values = append(u.values, value)
+}
+
 func (w *warningSet) add(message string) {
 	if len(w.messages) >= MaxWarnings {
 		w.dropped = true
@@ -482,7 +498,7 @@ func resolvePublication(pub *Publication, elems []rawElement, metas []rawMeta, m
 
 	var calibreName, calibreIndex, calibreTitleSort, coverID, packageModified string
 	var collections []rawCollection
-	var workRefs []string
+	var workRefs uniqueStrings
 	for _, m := range metas {
 		if m.Refines != "" {
 			continue
@@ -534,7 +550,7 @@ func resolvePublication(pub *Publication, elems []rawElement, metas []rawMeta, m
 			}
 		case "dcterms:isversionof", "schema:exampleofwork", "work":
 			if v := m.value(); v != "" {
-				workRefs = appendUnique(workRefs, v)
+				workRefs.add(v)
 			}
 		}
 	}
@@ -731,14 +747,14 @@ func resolvePublication(pub *Publication, elems []rawElement, metas []rawMeta, m
 			strings.HasPrefix(strings.ToLower(value), "urn:work:") ||
 			strings.HasPrefix(strings.ToLower(value), "work:")
 		if identifier.Work {
-			workRefs = appendUnique(workRefs, value)
+			workRefs.add(value)
 		}
 		pub.Identifiers = append(pub.Identifiers, identifier)
 	}
 	if identifierCount > 0 && pub.UniqueIdentifier != "" && !primaryMatched {
 		warnings.addf("unique-identifier %q does not match any identifier", pub.UniqueIdentifier)
 	}
-	pub.WorkReferences = workRefs
+	pub.WorkReferences = workRefs.values
 
 	// EPUB 3 collections resolved by refinement target. Group memberships by
 	// normalized (name, type) so each group emits at most one conflict warning.
@@ -914,15 +930,6 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-func appendUnique(dst []string, value string) []string {
-	for _, existing := range dst {
-		if existing == value {
-			return dst
-		}
-	}
-	return append(dst, value)
-}
-
 func resolveHref(packageDir, href string) (string, bool) {
 	raw := strings.TrimSpace(href)
 	if raw == "" {
@@ -1030,7 +1037,8 @@ func displayTitle(mainIndex int, titles []Title, language string) string {
 	if mainPos < 0 {
 		return main.Text
 	}
-	parts := []string{main.Text}
+	var parts uniqueStrings
+	parts.add(main.Text)
 	for _, index := range order[mainPos+1:] {
 		t := titles[index]
 		if t.Type == "main" || t.Type == "" {
@@ -1040,10 +1048,10 @@ func displayTitle(mainIndex int, titles []Title, language string) string {
 			continue
 		}
 		if !strings.HasSuffix(main.Text, ": "+t.Text) {
-			parts = appendUnique(parts, t.Text)
+			parts.add(t.Text)
 		}
 	}
-	return strings.Join(parts, ": ")
+	return strings.Join(parts.values, ": ")
 }
 
 // titleDisplayOrder returns title indices ordered by effective display position:

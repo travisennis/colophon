@@ -276,7 +276,7 @@ type zipEntry struct {
 	body string
 }
 
-func makeZip(t *testing.T, entries []zipEntry) []byte {
+func makeZip(t testing.TB, entries []zipEntry) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
