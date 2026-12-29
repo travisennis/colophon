@@ -70,7 +70,12 @@ func writeDocument(w http.ResponseWriter, r *http.Request, contentType string, b
 	}
 }
 
+func setPrivateNoCache(w http.ResponseWriter) {
+	w.Header().Set("Cache-Control", "private, no-cache")
+}
+
 func (h *handler) handleDownload(w http.ResponseWriter, r *http.Request) {
+	setPrivateNoCache(w)
 	id := r.PathValue("id")
 	src, err := h.lib.OpenSource(id)
 	if err != nil {
@@ -87,7 +92,6 @@ func (h *handler) handleDownload(w http.ResponseWriter, r *http.Request) {
 	}
 	defer src.Close()
 
-	w.Header().Set("Cache-Control", "private, no-cache")
 	w.Header().Set("ETag", src.ETag)
 	w.Header().Set("Content-Type", library.EPUBMediaType)
 	w.Header().Set("Content-Disposition", attachmentDisposition(src.Name))
@@ -135,6 +139,7 @@ func rfc5987Encode(s string) string {
 
 func imageHandler(kind library.ImageKind) func(*handler, http.ResponseWriter, *http.Request) {
 	return func(h *handler, w http.ResponseWriter, r *http.Request) {
+		setPrivateNoCache(w)
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		defer cancel()
 		id := r.PathValue("id")
@@ -185,7 +190,6 @@ func writeImageError(w http.ResponseWriter, r *http.Request, err error) {
 
 func setImageHeaders(w http.ResponseWriter, tag string) {
 	w.Header().Set("Content-Type", "image/jpeg")
-	w.Header().Set("Cache-Control", "private, no-cache")
 	w.Header().Set("ETag", tag)
 }
 
