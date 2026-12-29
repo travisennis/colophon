@@ -80,15 +80,22 @@ func TestPrivateReading(t *testing.T) {
 	get := func(path string) string { t.Helper(); body, _ := fetch(path, 200); return body }
 	id := live.Current().List()[2].ID
 	hidden := func() {
-		for _, path := range []string{"/", "/opds", "/api/books", "/api/books/" + id, "/books/" + id, "/opds/search?q=North", "/api/books?q=North"} {
+		detailAPI := get("/api/books/" + id)
+		for _, path := range []string{"/", "/opds", "/api/books", "/api/books/" + id, "/books/" + id, "/books/" + id + "?shelf=read", "/api/books/" + id + "?shelf=shortlist", "/api/books/" + id + "?shelf=read&sort=last-read&page=999", "/opds/search?q=North", "/api/books?q=North"} {
 			body := get(path)
 			for _, secret := range []string{"shortlist", "2025-02-03", "4/5 stars", "last-read", "readingShelves", `"reading"`, "3 read", "/opds/history"} {
 				if strings.Contains(body, secret) {
 					t.Fatalf("leaked %s on %s", secret, path)
 				}
 			}
+			if strings.HasPrefix(path, "/api/books/"+id) && body != detailAPI {
+				t.Fatalf("API detail changed with list context %s", path)
+			}
 		}
-		for _, path := range []string{"/opds/history", "/?shelf=read", "/api/books?shelf=shortlist", "/opds/books?sort=last-read", "/books/" + id + "?shelf=read"} {
+		if body := get("/books/" + id + "?shelf=read"); !strings.Contains(body, `<a class="back" href="/">`) || strings.Contains(body, "shelf=read") {
+			t.Fatal("hidden reading detail exposed list context")
+		}
+		for _, path := range []string{"/opds/history", "/?shelf=read", "/api/books?shelf=shortlist", "/api/books?shelf=read", "/opds/books?sort=last-read"} {
 			fetch(path, 404)
 		}
 	}
@@ -136,6 +143,9 @@ func TestPrivateReading(t *testing.T) {
 		if !strings.Contains(b, "2001-01-02") || !strings.Contains(b, "2026-02-03") {
 			t.Fatal("lost reread", path)
 		}
+	}
+	if body := get("/books/" + id + "?shelf=read"); !strings.Contains(body, `class="back" href="/?shelf=read"`) {
+		t.Fatal("enabled reading detail lost list context")
 	}
 	if !strings.Contains(get("/opds/unread"), "4/5 stars") || !strings.Contains(get("/api/books?q=private"), `"total":0`) {
 		t.Fatal("ratings or search")

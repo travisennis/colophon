@@ -290,8 +290,10 @@ func TestDetailContextValidation(t *testing.T) {
 		t.Fatal("no books")
 	}
 	detail := ts.URL + "/books/" + page.Books[0].ID
+	apiDetailURL := ts.URL + "/api/books/" + page.Books[0].ID
+	apiBaseline := webGet(t, client, apiDetailURL, "application/json", nil)
 	var apiDetail webBook
-	webGet(t, client, ts.URL+"/api/books/"+page.Books[0].ID+"?page=999&shelf=authors&group=deadbeef", "application/json", &apiDetail)
+	webGet(t, client, apiDetailURL+"?page=999&shelf=authors&group=deadbeef", "application/json", &apiDetail)
 	if apiDetail.ID != page.Books[0].ID {
 		t.Fatalf("API detail with list context = %+v", apiDetail)
 	}
@@ -327,6 +329,11 @@ func TestDetailContextValidation(t *testing.T) {
 		"?page=999",
 		"?shelf=genres",
 		"?shelf=authors&group=deadbeef",
+		"?shelf=series&sort=position",
+		"?shelf=books&group=deadbeef",
+		"?limit=abc",
+		"?unknown=1",
+		"?page=1&page=2",
 		"?" + overflow.Encode(),
 	}
 	for path, want := range validated {
@@ -341,8 +348,25 @@ func TestDetailContextValidation(t *testing.T) {
 		if got := detailBack(t, client, detail+path); got != "/" {
 			t.Errorf("invalid context %s back = %q, want default /", path, got)
 		}
-		if resp, _ := request(t, client, http.MethodGet, ts.URL+"/", nil); resp.StatusCode != http.StatusOK {
-			t.Errorf("default back target = %d", resp.StatusCode)
+		if got := webGet(t, client, apiDetailURL+path, "application/json", nil); !bytes.Equal(got, apiBaseline) {
+			t.Errorf("API detail changed for list context %s", path)
+		}
+	}
+	for path, want := range map[string]int{
+		"/books/missing?page=999":        http.StatusNotFound,
+		"/books/missing?limit=abc":       http.StatusNotFound,
+		"/api/books/missing?page=999":    http.StatusNotFound,
+		"/?page=999":                     http.StatusBadRequest,
+		"/?shelf=series&sort=position":   http.StatusBadRequest,
+		"/?shelf=books&group=deadbeef":   http.StatusBadRequest,
+		"/?limit=abc":                    http.StatusBadRequest,
+		"/?shelf=genres":                 http.StatusNotFound,
+		"/?shelf=authors&group=deadbeef": http.StatusNotFound,
+		"/api/books?page=999":            http.StatusBadRequest,
+		"/api/books?shelf=genres":        http.StatusNotFound,
+	} {
+		if resp, _ := request(t, client, http.MethodGet, ts.URL+path, nil); resp.StatusCode != want {
+			t.Errorf("GET %s = %d, want %d", path, resp.StatusCode, want)
 		}
 	}
 }

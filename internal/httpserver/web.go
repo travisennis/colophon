@@ -38,15 +38,6 @@ func (h *handler) handleWeb(w http.ResponseWriter, r *http.Request) {
 	h.catalogCache(w)
 	api := strings.HasPrefix(r.URL.Path, "/api/")
 	defaultQuery := library.Query{Shelf: library.Books, Page: 1, Limit: library.DefaultLimit}
-	q, err := parseQuery(defaultQuery, r.URL.RawQuery, true)
-	if err != nil {
-		http.Error(w, "invalid catalog query", http.StatusBadRequest)
-		return
-	}
-	if !h.lib.AllowsReading(q) {
-		http.NotFound(w, r)
-		return
-	}
 	var view web.Catalog
 	if id := r.PathValue("id"); id != "" {
 		book, ok := h.lib.Get(id)
@@ -54,11 +45,27 @@ func (h *handler) handleWeb(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
-		// A detail page carries the list context for its Back link. Ignore
-		// context the library cannot list instead of emitting a broken link.
-		// API detail responses omit the Back link and skip list validation.
+		// A detail page carries its list context for the Back link. HTML
+		// detail treats unparseable, invalid or unavailable context as absent
+		// and falls back to the default list instead of rejecting the book.
+		// API detail has no Back link and ignores list-context parameters.
+		q := defaultQuery
+		if !api {
+			if parsed, err := parseQuery(defaultQuery, r.URL.RawQuery, true); err == nil {
+				q = parsed
+			}
+		}
 		view = web.Detail(book, detailContext(h.lib, q, defaultQuery, api))
 	} else {
+		q, err := parseQuery(defaultQuery, r.URL.RawQuery, true)
+		if err != nil {
+			http.Error(w, "invalid catalog query", http.StatusBadRequest)
+			return
+		}
+		if !h.lib.AllowsReading(q) {
+			http.NotFound(w, r)
+			return
+		}
 		p, err := h.lib.Browse(q)
 		if errors.Is(err, library.ErrNotFound) {
 			http.NotFound(w, r)

@@ -71,10 +71,10 @@ Follow [OPDS 1.2](https://specs.opds.io/opds-1.2.html) and [Atom](https://www.rf
 | /opds/search.xml, /opds/search?q=… | OpenSearch description and paged acquisition results |
 | /books/{id}/download | Original application/epub+zip, safe UTF-8 attachment name, GET/HEAD, conditional and byte-range requests |
 | /books/{id}/cover, /books/{id}/thumbnail | Separate display and small reader images, proper media type, conditional caching |
-| /, /books/{id}, /api/books, /api/books/{id} | Browser grid, details and paged JSON. Share filters, sorting and book links. Validate detail list context without building a catalog page before emitting Back links. |
+| /, /books/{id}, /api/books, /api/books/{id} | Browser grid, details and paged JSON. Share filters, sorting and book links. HTML detail list context is advisory: unparseable, invalid or unavailable context falls back to the default Back link instead of rejecting the book, while unknown IDs remain 404. API detail ignores list-context query parameters. Validate detail list context without building a catalog page. |
 | /healthz, /readyz | Liveness and ability to query a committed generation |
 
-Use standard acquisition, image and image/thumbnail relations. Include series and contributor details in human-readable summaries for clients ignoring extensions. Reject invalid page numbers and unsupported sorts with 400. Unknown IDs return 404. Unavailable files return 503. Empty results remain valid feeds. No private paths, raw diagnostics or reading notes in responses.
+Use standard acquisition, image and image/thumbnail relations. Include series and contributor details in human-readable summaries for clients ignoring extensions. Reject invalid list page numbers and unsupported sorts with 400. Unknown IDs return 404. Unavailable files return 503. Empty results remain valid feeds. No private paths, raw diagnostics or reading notes in responses.
 
 ## Optional book-agent integration
 
