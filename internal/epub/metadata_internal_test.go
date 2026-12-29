@@ -84,6 +84,21 @@ func TestPlainText(t *testing.T) {
 			want: "Text",
 		},
 		{
+			name: "closed declaration inside description text",
+			in:   `Before <!DOCTYPE html>after`,
+			want: "Before after",
+		},
+		{
+			name: "unclosed declaration is preserved",
+			in:   `Before <!DOCTYPE`,
+			want: `Before <!DOCTYPE`,
+		},
+		{
+			name: "unclosed processing instruction is preserved",
+			in:   `Before <?xml`,
+			want: `Before <?xml`,
+		},
+		{
 			name: "cdata content is kept",
 			in:   `<p><![CDATA[a < b & c]]></p>`,
 			want: "a < b & c",

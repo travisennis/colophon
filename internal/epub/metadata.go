@@ -384,6 +384,9 @@ func stripTags(s string) string {
 		if strings.HasPrefix(s[i:], "<!") || strings.HasPrefix(s[i:], "<?") {
 			next, ok := scanMarkupEnd(s, i+2)
 			if !ok {
+				// Preserve an unclosed declaration or processing instruction
+				// rather than dropping the remaining text.
+				b.WriteString(s[i:])
 				break
 			}
 			i = next
