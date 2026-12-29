@@ -92,16 +92,19 @@ func coverImagePath(doc []byte, dir string) (string, error) {
 	}
 	// HTML cover pages often use void elements, unquoted attributes and
 	// non-XML entities. Decode them leniently; the scanner below catches
-	// markup that the XML tokenizer still cannot recover.
+	// markup that the XML tokenizer still cannot recover. Valid XML that
+	// reaches EOF without an image is authoritative and is not rescanned.
 	dec.Strict = false
 	dec.AutoClose = htmlVoidElements
 	skipDepth := 0
+	cleanEOF := false
 	for {
 		token, err := dec.Token()
 		if err != nil {
 			if errors.Is(err, errUnsupportedCharset) {
 				return "", errCover
 			}
+			cleanEOF = errors.Is(err, io.EOF)
 			break
 		}
 		switch t := token.(type) {
@@ -110,7 +113,7 @@ func coverImagePath(doc []byte, dir string) (string, error) {
 				skipDepth++
 				continue
 			}
-			if strings.EqualFold(t.Name.Local, "script") || strings.EqualFold(t.Name.Local, "style") {
+			if isSkippedCoverElement(t.Name.Local) {
 				skipDepth = 1
 				continue
 			}
@@ -129,10 +132,24 @@ func coverImagePath(doc []byte, dir string) (string, error) {
 			}
 		}
 	}
+	if cleanEOF {
+		return "", errCover
+	}
 	if name, ok := scanHTMLCoverImage(doc, dir); ok {
 		return name, nil
 	}
 	return "", errCover
+}
+
+// isSkippedCoverElement reports inert or raw-text elements whose
+// markup-like contents must never contribute cover image references.
+func isSkippedCoverElement(name string) bool {
+	switch strings.ToLower(name) {
+	case "script", "style", "textarea", "template", "noscript":
+		return true
+	default:
+		return false
+	}
 }
 
 func coverImageReference(start xml.StartElement) (string, bool) {
@@ -166,12 +183,22 @@ func scanHTMLCoverImage(doc []byte, dir string) (string, bool) {
 		}
 		switch s[i] {
 		case '!':
-			if strings.HasPrefix(s[i:], "!--") {
+			switch {
+			case strings.HasPrefix(s[i:], "!--"):
 				i = skipComment(s, i+3)
-			} else if next, ok := scanMarkupEnd(s, i+1); ok {
-				i = next
-			} else {
-				return "", false
+			case strings.HasPrefix(s[i:], "![CDATA["):
+				start := i + len("![CDATA[")
+				end := strings.Index(s[start:], "]]>")
+				if end < 0 {
+					return "", false
+				}
+				i = start + end + len("]]>")
+			default:
+				if next, ok := scanMarkupEnd(s, i+1); ok {
+					i = next
+				} else {
+					return "", false
+				}
 			}
 			continue
 		case '?', '/':
@@ -190,6 +217,14 @@ func scanHTMLCoverImage(doc []byte, dir string) (string, bool) {
 			i++
 		}
 		tag := strings.ToLower(s[nameStart:i])
+		if isSkippedCoverElement(tag) {
+			next, ok := scanMarkupEnd(s, i)
+			if !ok {
+				return "", false
+			}
+			i = skipHTMLCoverElement(s, next, tag)
+			continue
+		}
 		var ref string
 		var found bool
 		switch tag {
@@ -200,16 +235,13 @@ func scanHTMLCoverImage(doc []byte, dir string) (string, bool) {
 		case "image":
 			attrs, next := parseHTMLAttributes(s, i)
 			i = next
-			ref, found = attrs["href"]
+			ref, found = imageHref(attrs)
 		default:
 			next, ok := scanMarkupEnd(s, i)
 			if !ok {
 				return "", false
 			}
 			i = next
-			if tag == "script" || tag == "style" {
-				i = skipRawElement(s, i, tag)
-			}
 			continue
 		}
 		if !found {
@@ -222,6 +254,114 @@ func scanHTMLCoverImage(doc []byte, dir string) (string, bool) {
 		return name, true
 	}
 	return "", false
+}
+
+func imageHref(attrs map[string]string) (string, bool) {
+	for _, name := range []string{"href", "xlink:href"} {
+		if ref, ok := attrs[name]; ok {
+			return ref, true
+		}
+	}
+	var matched string
+	for name := range attrs {
+		if len(name) > len(":href") && strings.HasSuffix(name, ":href") {
+			if matched == "" || name < matched {
+				matched = name
+			}
+		}
+	}
+	if matched != "" {
+		return attrs[matched], true
+	}
+	return "", false
+}
+
+// skipHTMLCoverElement returns the index just after an inert element. Raw-text
+// elements end at their first matching close tag; template elements are
+// balanced so nested templates do not expose decoy markup.
+func skipHTMLCoverElement(s string, start int, tag string) int {
+	if tag != "template" {
+		return skipRawElement(s, start, tag)
+	}
+	if isSelfClosingCoverTag(s, start) {
+		return start
+	}
+	depth := 1
+	for i := start; i < len(s); {
+		rel := strings.IndexByte(s[i:], '<')
+		if rel < 0 {
+			return len(s)
+		}
+		i += rel
+		switch {
+		case strings.HasPrefix(s[i:], "<!--"):
+			i = skipComment(s, i+len("<!--"))
+		case strings.HasPrefix(s[i:], "<![CDATA["):
+			payload := i + len("<![CDATA[")
+			end := strings.Index(s[payload:], "]]>")
+			if end < 0 {
+				return len(s)
+			}
+			i = payload + end + len("]]>")
+		case strings.HasPrefix(s[i:], "</"):
+			j := i + 2
+			nameStart := j
+			for j < len(s) && isHTMLNameChar(s[j]) {
+				j++
+			}
+			name := strings.ToLower(s[nameStart:j])
+			next, ok := scanMarkupEnd(s, j)
+			if !ok {
+				return len(s)
+			}
+			i = next
+			if name == "template" {
+				depth--
+				if depth == 0 {
+					return i
+				}
+			}
+		case i+1 < len(s) && (s[i+1] == '!' || s[i+1] == '?'):
+			next, ok := scanMarkupEnd(s, i+2)
+			if !ok {
+				return len(s)
+			}
+			i = next
+		case i+1 < len(s) && isASCIILetter(s[i+1]):
+			j := i + 1
+			nameStart := j
+			for j < len(s) && isHTMLNameChar(s[j]) {
+				j++
+			}
+			name := strings.ToLower(s[nameStart:j])
+			next, ok := scanMarkupEnd(s, j)
+			if !ok {
+				return len(s)
+			}
+			i = next
+			if name == "template" {
+				if !isSelfClosingCoverTag(s, i) {
+					depth++
+				}
+			} else if isSkippedCoverElement(name) {
+				i = skipHTMLCoverElement(s, i, name)
+			}
+		default:
+			i++
+		}
+	}
+	return len(s)
+}
+
+func isSelfClosingCoverTag(s string, afterTag int) bool {
+	i := afterTag - 2
+	if i < 0 {
+		return false
+	}
+	for i >= 0 && isHTMLSpace(s[i]) {
+		i--
+	}
+	return i >= 0 && s[i] == '/'
 }
 
 func parseHTMLAttributes(s string, i int) (map[string]string, int) {

@@ -36,6 +36,135 @@ func TestCoverPageReferences(t *testing.T) {
 	}
 }
 
+func TestCoverPageDecoys(t *testing.T) {
+	type testCase struct {
+		name string
+		doc  string
+		want string
+	}
+	cases := []testCase{
+		{
+			name: "valid XML CDATA img decoy",
+			doc:  `<html><body><![CDATA[a > <img src="decoy.png">]]></body></html>`,
+		},
+		{
+			name: "valid XML CDATA image decoy",
+			doc:  `<svg xmlns="http://www.w3.org/2000/svg"><![CDATA[a > <image href="decoy.png"/>]]></svg>`,
+		},
+		{
+			name: "fallback CDATA img decoy",
+			doc:  `<!DOCTYPE html><html><body><![CDATA[a > <img src="decoy.png">]]><img src=art.png></body></html>`,
+			want: "OEBPS/art.png",
+		},
+		{
+			name: "fallback CDATA image decoy",
+			doc:  `<svg><![CDATA[a > <image xlink:href="decoy.png">]]><image xlink:href=art.png/></svg>`,
+			want: "OEBPS/art.png",
+		},
+		{
+			name: "fallback unclosed CDATA decoy",
+			doc:  `<html><body><![CDATA[<img src="decoy.png">`,
+		},
+		{
+			name: "fallback nested template decoys",
+			doc:  `<html><body><template><template><img src="inner.png"></template><img src="outer.png"></template><img src=art.png></body></html>`,
+			want: "OEBPS/art.png",
+		},
+	}
+	for _, tag := range []string{"textarea", "template", "noscript", "script", "style"} {
+		cases = append(cases,
+			testCase{
+				name: "valid XML skips " + tag,
+				doc:  `<html><body><` + tag + `><img src="decoy.png"/><image xlink:href="other.png"/></` + tag + `><img src="art.png"/></body></html>`,
+				want: "OEBPS/art.png",
+			},
+			testCase{
+				name: "fallback skips " + tag,
+				doc:  `<html><body><` + tag + `><img src="decoy.png"><image xlink:href="other.png"></` + tag + `><img src=art.png></body></html>`,
+				want: "OEBPS/art.png",
+			},
+		)
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			name, err := coverImagePath([]byte(tt.doc), "OEBPS")
+			if tt.want == "" {
+				if !errors.Is(err, errCover) {
+					t.Fatalf("coverImagePath = %q, %v; want errCover", name, err)
+				}
+				return
+			}
+			if err != nil || name != tt.want {
+				t.Fatalf("coverImagePath = %q, %v; want %q", name, err, tt.want)
+			}
+		})
+	}
+}
+
+func TestCoverPageImageHref(t *testing.T) {
+	tests := []struct {
+		name    string
+		doc     string
+		want    string
+		wantErr bool
+	}{
+		{
+			name: "valid SVG xlink href",
+			doc:  `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><image xlink:href="art.png"/></svg>`,
+			want: "OEBPS/art.png",
+		},
+		{
+			name: "valid SVG plain href",
+			doc:  `<svg xmlns="http://www.w3.org/2000/svg"><image href="art.png"/></svg>`,
+			want: "OEBPS/art.png",
+		},
+		{
+			name: "fallback uppercase xlink href",
+			doc:  `<SVG><IMAGE XLINK:HREF=art.png/></SVG>`,
+			want: "OEBPS/art.png",
+		},
+		{
+			name: "fallback quoted xlink href",
+			doc:  `<svg><image xlink:href="art.png" data=bad.value/></svg>`,
+			want: "OEBPS/art.png",
+		},
+		{
+			name: "fallback plain href",
+			doc:  `<svg><image href=art.png/></svg>`,
+			want: "OEBPS/art.png",
+		},
+		{
+			name: "fallback namespace-equivalent href",
+			doc:  `<svg><image xl:href=art.png/></svg>`,
+			want: "OEBPS/art.png",
+		},
+		{
+			name:    "img does not use xlink href",
+			doc:     `<html><body><img xlink:href=art.png></body></html>`,
+			wantErr: true,
+		},
+		{
+			name:    "image does not use src",
+			doc:     `<svg><image src=art.png/></svg>`,
+			wantErr: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			name, err := coverImagePath([]byte(tt.doc), "OEBPS")
+			if tt.wantErr {
+				if !errors.Is(err, errCover) {
+					t.Fatalf("coverImagePath = %q, %v; want errCover", name, err)
+				}
+				return
+			}
+			if err != nil || name != tt.want {
+				t.Fatalf("coverImagePath = %q, %v; want %q", name, err, tt.want)
+			}
+		})
+	}
+}
+
 func TestCoverPixelBound(t *testing.T) {
 	// Change the IHDR dimensions and checksum without allocating a huge image.
 	var buf bytes.Buffer
@@ -98,6 +227,14 @@ func TestCoverDataDocuments(t *testing.T) {
 				Path:      "cover-art",
 				MediaType: "IMAGE/SVG+XML",
 				Body:      `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><image xlink:href="art.png"/></svg>`,
+			},
+		},
+		{
+			name: "SVG document with HTML-style xlink href",
+			cover: epubtest.CoverSpec{
+				Path:      "cover-art-fallback",
+				MediaType: "image/svg+xml",
+				Body:      `<SVG><IMAGE XLINK:HREF=art.png/></SVG>`,
 			},
 		},
 		{
