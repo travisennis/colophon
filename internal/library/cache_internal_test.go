@@ -2,6 +2,7 @@ package library
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -614,5 +615,81 @@ func TestResolveCachePathsUsesResolvedRootKey(t *testing.T) {
 	}
 	if hashRoot(alias) == hashRoot(resolved.root) {
 		t.Fatal("hashRoot unexpectedly resolved the alias path")
+	}
+}
+
+func TestPathCaseResolutionErrorsOmitPaths(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses file permissions")
+	}
+	dir := t.TempDir()
+	locked := filepath.Join(dir, "locked")
+	child := filepath.Join(locked, "child")
+	if err := os.Mkdir(locked, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(child, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0111); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0700) })
+	cacheBase := filepath.Join(t.TempDir(), "cache")
+
+	for name, call := range map[string]func() error{
+		"canonicalPathCase": func() error {
+			_, err := canonicalPathCase(child)
+			return err
+		},
+		"resolveExistingPath": func() error {
+			_, err := resolveExistingPath(child)
+			return err
+		},
+		"resolvePath": func() error {
+			_, err := resolvePath(child)
+			return err
+		},
+		"resolveCachePaths": func() error {
+			_, err := resolveCachePaths(child, cacheBase)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := call()
+			if !errors.Is(err, os.ErrPermission) {
+				t.Fatalf("error = %v, want os.ErrPermission", err)
+			}
+			for _, leak := range []string{dir, locked, child, cacheBase} {
+				if strings.Contains(err.Error(), leak) {
+					t.Fatalf("error leaked path %q: %v", leak, err)
+				}
+			}
+		})
+	}
+}
+
+func TestPathComponentNotFoundErrorOmitsPaths(t *testing.T) {
+	dir := t.TempDir()
+	other := filepath.Join(t.TempDir(), "other")
+	if err := os.Mkdir(other, 0700); err != nil {
+		t.Fatal(err)
+	}
+	existing := filepath.Join(other, "existing")
+	if err := os.WriteFile(existing, []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := actualPathComponent(dir, "missing-component", existing)
+	if !errors.Is(err, errPathComponentNotFound) {
+		t.Fatalf("error = %v, want errPathComponentNotFound", err)
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("error = %v, want os.ErrNotExist", err)
+	}
+	for _, leak := range []string{dir, other, existing, "missing-component", "existing"} {
+		if strings.Contains(err.Error(), leak) {
+			t.Fatalf("error leaked path %q: %v", leak, err)
+		}
 	}
 }

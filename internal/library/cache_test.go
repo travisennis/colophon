@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -859,6 +860,86 @@ func TestScopedCacheResetPreservesOtherRootsAndBase(t *testing.T) {
 	if !warmB.CatalogUpdated().Equal(bUpdated) {
 		t.Fatalf("root B CatalogUpdated = %v, want %v", warmB.CatalogUpdated(), bUpdated)
 	}
+}
+
+func TestResetCacheErrorsOmitPaths(t *testing.T) {
+	assertPathFree := func(t *testing.T, err error, paths ...string) {
+		t.Helper()
+		for _, path := range paths {
+			if path != "" && strings.Contains(err.Error(), path) {
+				t.Fatalf("error leaked path %q: %v", path, err)
+			}
+		}
+	}
+
+	t.Run("missing cache directory", func(t *testing.T) {
+		root := t.TempDir()
+		cacheBase := filepath.Join(t.TempDir(), "missing-cache")
+		if err := library.ResetCache(root, cacheBase); err != nil {
+			t.Fatalf("ResetCache with missing cache directory = %v, want nil", err)
+		}
+	})
+
+	t.Run("missing library root", func(t *testing.T) {
+		parent := t.TempDir()
+		root := filepath.Join(parent, "missing-library")
+		cacheBase := filepath.Join(t.TempDir(), "cache")
+		err := library.ResetCache(root, cacheBase)
+		if !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("error = %v, want os.ErrNotExist", err)
+		}
+		assertPathFree(t, err, parent, root, cacheBase)
+	})
+
+	t.Run("library root is not a directory", func(t *testing.T) {
+		parent := t.TempDir()
+		root := filepath.Join(parent, "root-file")
+		if err := os.WriteFile(root, []byte("not a directory"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		cacheBase := filepath.Join(t.TempDir(), "cache")
+		err := library.ResetCache(root, cacheBase)
+		if err == nil || err.Error() != "library root is not a directory" {
+			t.Fatalf("error = %v, want path-free root error", err)
+		}
+		assertPathFree(t, err, parent, root, cacheBase)
+	})
+
+	t.Run("cache base is not a directory", func(t *testing.T) {
+		root := t.TempDir()
+		parent := t.TempDir()
+		cacheBase := filepath.Join(parent, "cache-file")
+		if err := os.WriteFile(cacheBase, []byte("not a directory"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		err := library.ResetCache(root, cacheBase)
+		if !errors.Is(err, syscall.ENOTDIR) {
+			t.Fatalf("error = %v, want syscall.ENOTDIR", err)
+		}
+		assertPathFree(t, err, root, parent, cacheBase)
+	})
+
+	t.Run("permission denied", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root bypasses file permissions")
+		}
+		root := t.TempDir()
+		parent := t.TempDir()
+		cacheBase := filepath.Join(parent, "cache")
+		if err := os.Mkdir(cacheBase, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(cacheBase, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(cacheBase, 0700) })
+
+		err := library.ResetCache(root, cacheBase)
+		if !errors.Is(err, os.ErrPermission) {
+			t.Fatalf("error = %v, want os.ErrPermission", err)
+		}
+		assertPathFree(t, err, root, parent, cacheBase)
+	})
 }
 
 func TestFailedScanKeepsCommittedTimestamp(t *testing.T) {

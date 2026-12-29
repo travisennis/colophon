@@ -26,6 +26,11 @@ var (
 	ErrCacheInsideLibrary = errors.New("cache directory is inside the library")
 )
 
+// errPathComponentNotFound reports a directory entry that could not be matched
+// during path-case resolution. It wraps os.ErrNotExist so callers can still
+// detect a missing path component with errors.Is.
+var errPathComponentNotFound = fmt.Errorf("path component not found: %w", os.ErrNotExist)
+
 // Option configures Open.
 type Option func(*openConfig)
 
@@ -94,14 +99,14 @@ func resolveCachePaths(rootDir, cacheBase string) (cachePaths, error) {
 		return cachePaths{}, sanitizePathError(err)
 	}
 	if !info.IsDir() {
-		return cachePaths{}, fmt.Errorf("%s is not a directory", filepath.Base(root))
+		return cachePaths{}, errors.New("library root is not a directory")
 	}
 
 	var base string
 	if strings.TrimSpace(cacheBase) == "" {
 		userCache, err := os.UserCacheDir()
 		if err != nil {
-			return cachePaths{}, fmt.Errorf("locate user cache directory: %w", err)
+			return cachePaths{}, fmt.Errorf("locate user cache directory: %w", sanitizePathError(err))
 		}
 		base, err = resolvePath(filepath.Join(userCache, defaultCacheDirName))
 		if err != nil {
@@ -151,11 +156,11 @@ func hashRoot(root string) string {
 func resolveExistingPath(path string) (string, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
-		return "", err
+		return "", sanitizePathError(err)
 	}
 	resolved, err := filepath.EvalSymlinks(abs)
 	if err != nil {
-		return "", err
+		return "", sanitizePathError(err)
 	}
 	return canonicalPathCase(resolved)
 }
@@ -165,7 +170,7 @@ func resolveExistingPath(path string) (string, error) {
 func resolvePath(path string) (string, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
-		return "", err
+		return "", sanitizePathError(err)
 	}
 	cur := abs
 	var missing []string
@@ -173,18 +178,18 @@ func resolvePath(path string) (string, error) {
 		if _, err := os.Lstat(cur); err == nil {
 			resolved, err := filepath.EvalSymlinks(cur)
 			if err != nil {
-				return "", err
+				return "", sanitizePathError(err)
 			}
 			resolved, err = canonicalPathCase(resolved)
 			if err != nil {
-				return "", err
+				return "", sanitizePathError(err)
 			}
 			for i := len(missing) - 1; i >= 0; i-- {
 				resolved = filepath.Join(resolved, missing[i])
 			}
 			return resolved, nil
 		} else if !errors.Is(err, os.ErrNotExist) {
-			return "", err
+			return "", sanitizePathError(err)
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {
@@ -228,7 +233,7 @@ func canonicalPathCase(path string) (string, error) {
 func actualPathComponent(dir, name, path string) (string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return "", err
+		return "", sanitizePathError(err)
 	}
 	for _, entry := range entries {
 		if entry.Name() == name {
@@ -237,7 +242,7 @@ func actualPathComponent(dir, name, path string) (string, error) {
 	}
 	target, err := os.Lstat(path)
 	if err != nil {
-		return "", err
+		return "", sanitizePathError(err)
 	}
 	for _, entry := range entries {
 		if !strings.EqualFold(entry.Name(), name) {
@@ -259,7 +264,7 @@ func actualPathComponent(dir, name, path string) (string, error) {
 			return entry.Name(), nil
 		}
 	}
-	return "", fmt.Errorf("path component %q not found in %q", name, dir)
+	return "", errPathComponentNotFound
 }
 
 func pathInside(child, parent string) bool {
@@ -392,7 +397,8 @@ func acquireCacheLock(paths cachePaths) (*cacheLock, error) {
 // explicit cacheBase. It never removes cacheBase itself, never follows
 // symlinks and refuses to change a cache inside the library root. Unknown
 // files in the per-root directory are left untouched.
-func ResetCache(root, cacheBase string) error {
+func ResetCache(root, cacheBase string) (err error) {
+	defer func() { err = sanitizePathError(err) }()
 	paths, err := resolveCachePaths(root, cacheBase)
 	if err != nil {
 		return err
