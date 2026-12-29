@@ -102,6 +102,10 @@ type Library struct {
 	classified      bool
 	overlayDigest   [32]byte
 	overlayBaseline *overlayState
+
+	// browsePageBuildHook is an internal test seam invoked when Browse is
+	// about to build a page. It is nil in production.
+	browsePageBuildHook func()
 }
 
 type entry struct {

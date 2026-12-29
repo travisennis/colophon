@@ -124,11 +124,13 @@ type Page struct {
 	Books          []Publication
 }
 
-func (p Page) Pages() int {
-	if p.Total == 0 {
+func (p Page) Pages() int { return pageCount(p.Total, p.Query.Limit) }
+
+func pageCount(total, limit int) int {
+	if total == 0 {
 		return 1
 	}
-	return 1 + (p.Total-1)/p.Query.Limit
+	return 1 + (total-1)/limit
 }
 
 func (l *Library) Count() int        { return len(l.books) }
@@ -140,6 +142,16 @@ func (l *Library) Generation() int64 { return l.generation }
 func GroupID(s Shelf, name string) string {
 	sum := sha256.Sum256([]byte(string(s) + "\x00" + canonicalName(name)))
 	return hex.EncodeToString(sum[:16])
+}
+
+func visitMemberships(p *Publication, s Shelf, visit func(id, name string, m epub.Series)) {
+	memberships(p, s, func(name string, m epub.Series) {
+		name = strings.Join(strings.Fields(name), " ")
+		if name == "" {
+			return
+		}
+		visit(GroupID(s, name), name, m)
+	})
 }
 
 func memberships(p *Publication, s Shelf, visit func(string, epub.Series)) {
@@ -232,17 +244,136 @@ func publicationSortKey(pub *Publication) string {
 	}
 }
 
+func (l *Library) browseAvailable(q Query) error {
+	if err := q.Validate(); err != nil {
+		return err
+	}
+	if !l.Classified() && (q.Shelf.Classification() || q.Sort == "length") {
+		return ErrNotFound
+	}
+	if !l.AllowsReading(q) {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func publicationMatchesSearch(pub *Publication, needle, compact string) bool {
+	if needle == "" || strings.Contains(pub.Search.Text, needle) {
+		return true
+	}
+	if compact != "" && compact != needle {
+		for _, id := range pub.Search.Identifiers {
+			if strings.Contains(id, compact) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func browsePageValid(q Query, total int) bool {
+	return q.Page <= pageCount(total, q.Limit)
+}
+
+// ValidateBrowse reports whether Browse would accept q without building a
+// page. It checks shelf availability, group existence and page bounds, but
+// never sorts rows, materializes groups, or clones publications. The snapshot
+// has no precomputed group or filtered-page index, so grouped queries and
+// pages after the first make at most one lightweight validating pass over
+// l.books; first-page ungrouped queries do not scan.
+func (l *Library) ValidateBrowse(q Query) error {
+	if err := l.browseAvailable(q); err != nil {
+		return err
+	}
+	if q.Page == 1 {
+		if q.GroupID == "" {
+			return nil
+		}
+		for i := range l.books {
+			found := false
+			visitMemberships(&l.books[i].pub, q.Shelf, func(id, _ string, _ epub.Series) {
+				if id == q.GroupID {
+					found = true
+				}
+			})
+			if found {
+				return nil
+			}
+		}
+		return ErrNotFound
+	}
+	needle := NormalizeText(q.Text)
+	compact := compactIdentifier(needle)
+	if q.Directory() {
+		// Directory listings only count groups that contain a matching book.
+		groups := make(map[string]struct{})
+		for i := range l.books {
+			pub := &l.books[i].pub
+			if !publicationMatchesSearch(pub, needle, compact) {
+				continue
+			}
+			visitMemberships(pub, q.Shelf, func(id, _ string, _ epub.Series) {
+				groups[id] = struct{}{}
+			})
+		}
+		if !browsePageValid(q, len(groups)) {
+			return ErrQuery
+		}
+		return nil
+	}
+	if q.GroupID != "" {
+		groupExists := false
+		total := 0
+		for i := range l.books {
+			pub := &l.books[i].pub
+			matches := publicationMatchesSearch(pub, needle, compact)
+			if groupExists && !matches {
+				continue
+			}
+			member := false
+			visitMemberships(pub, q.Shelf, func(id, _ string, _ epub.Series) {
+				if id != q.GroupID {
+					return
+				}
+				groupExists = true
+				member = true
+			})
+			if matches && member {
+				total++
+			}
+		}
+		if !groupExists {
+			return ErrNotFound
+		}
+		if !browsePageValid(q, total) {
+			return ErrQuery
+		}
+		return nil
+	}
+	total := 0
+	for i := range l.books {
+		pub := &l.books[i].pub
+		if q.Shelf.Personal() && !pub.Reading.Has(q.Shelf) {
+			continue
+		}
+		if publicationMatchesSearch(pub, needle, compact) {
+			total++
+		}
+	}
+	if !browsePageValid(q, total) {
+		return ErrQuery
+	}
+	return nil
+}
+
 // Browse filters and sorts lightweight references. Only the requested page
 // is copied out; neither navigation nor search opens source files.
 func (l *Library) Browse(q Query) (Page, error) {
-	if err := q.Validate(); err != nil {
+	if err := l.browseAvailable(q); err != nil {
 		return Page{}, err
 	}
-	if !l.Classified() && (q.Shelf.Classification() || q.Sort == "length") {
-		return Page{}, ErrNotFound
-	}
-	if !l.AllowsReading(q) {
-		return Page{}, ErrNotFound
+	if l.browsePageBuildHook != nil {
+		l.browsePageBuildHook()
 	}
 	page := Page{Query: q, Classified: l.Classified(), ReadingShelves: l.ReadingShelves()}
 	needle := NormalizeText(q.Text)
@@ -255,27 +386,14 @@ func (l *Library) Browse(q Query) (Page, error) {
 		if q.Shelf.Personal() && !pub.Reading.Has(q.Shelf) {
 			continue
 		}
-		matches := needle == "" || strings.Contains(pub.Search.Text, needle)
-		if !matches && compact != "" && compact != needle {
-			for _, id := range pub.Search.Identifiers {
-				if strings.Contains(id, compact) {
-					matches = true
-					break
-				}
-			}
-		}
+		matches := publicationMatchesSearch(pub, needle, compact)
 		if !matches && q.GroupID == "" {
 			continue
 		}
 		row := matchRow{index: i}
 		member := false
 		var seen map[string]bool
-		memberships(pub, q.Shelf, func(name string, m epub.Series) {
-			name = strings.Join(strings.Fields(name), " ")
-			if name == "" {
-				return
-			}
-			id := GroupID(q.Shelf, name)
+		visitMemberships(pub, q.Shelf, func(id, name string, m epub.Series) {
 			if q.GroupID != "" {
 				if id != q.GroupID {
 					return

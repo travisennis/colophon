@@ -82,11 +82,15 @@ func (h *handler) handleWeb(w http.ResponseWriter, r *http.Request) {
 	writeDocument(w, r, media, data)
 }
 
-func detailContext(lib *library.Library, q, defaults library.Query, api bool) library.Query {
+type browseValidator interface {
+	ValidateBrowse(library.Query) error
+}
+
+func detailContext(lib browseValidator, q, defaults library.Query, api bool) library.Query {
 	if api || q == defaults {
 		return q
 	}
-	if _, err := lib.Browse(q); err != nil {
+	if err := lib.ValidateBrowse(q); err != nil {
 		return defaults
 	}
 	return q

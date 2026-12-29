@@ -27,3 +27,49 @@ func TestDetailContextSkipsAPIValidation(t *testing.T) {
 		t.Fatalf("valid HTML detail context = %+v, want %+v", got, valid)
 	}
 }
+
+type recordingBrowseValidator struct {
+	calls []library.Query
+	err   error
+}
+
+func (v *recordingBrowseValidator) ValidateBrowse(q library.Query) error {
+	v.calls = append(v.calls, q)
+	return v.err
+}
+
+func TestDetailContextUsesLightweightValidation(t *testing.T) {
+	defaults := library.Query{Shelf: library.Books, Page: 1, Limit: library.DefaultLimit}
+	context := defaults
+	context.Shelf = library.Authors
+	context.Page = 2
+	validator := &recordingBrowseValidator{}
+	if got := detailContext(validator, context, defaults, false); got != context {
+		t.Fatalf("valid context = %+v, want %+v", got, context)
+	}
+	if len(validator.calls) != 1 || validator.calls[0] != context {
+		t.Fatalf("validation calls = %+v, want [%+v]", validator.calls, context)
+	}
+
+	validator = &recordingBrowseValidator{err: library.ErrNotFound}
+	if got := detailContext(validator, context, defaults, false); got != defaults {
+		t.Fatalf("invalid context = %+v, want defaults %+v", got, defaults)
+	}
+	if len(validator.calls) != 1 {
+		t.Fatalf("invalid context validation calls = %d, want 1", len(validator.calls))
+	}
+
+	validator = &recordingBrowseValidator{}
+	if got := detailContext(validator, context, defaults, true); got != context {
+		t.Fatalf("API context = %+v, want %+v", got, context)
+	}
+	if len(validator.calls) != 0 {
+		t.Fatalf("API context validation calls = %d, want 0", len(validator.calls))
+	}
+	if got := detailContext(validator, defaults, defaults, false); got != defaults {
+		t.Fatalf("default context = %+v, want %+v", got, defaults)
+	}
+	if len(validator.calls) != 0 {
+		t.Fatalf("default context validation calls = %d, want 0", len(validator.calls))
+	}
+}
