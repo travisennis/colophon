@@ -290,7 +290,7 @@ func parseMetadata(dec *xml.Decoder, start xml.StartElement, packageLang string)
 					Name:     strings.TrimSpace(attrs["name"]),
 					Content:  strings.TrimSpace(attrs["content"]),
 					Text:     text,
-					Language: explicitLang,
+					Language: firstNonEmpty(explicitLang, activeLang),
 				})
 				continue
 			}

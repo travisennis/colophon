@@ -272,6 +272,28 @@ func TestLegacyMetadataWrappers(t *testing.T) {
 	})
 }
 
+func TestLegacyMetadataWrapperRefinementLanguage(t *testing.T) {
+	const opf = `<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc-metadata xml:lang="ja"><dc:title id="main">Pride and Prejudice</dc:title><meta refines="#main" property="alternate-script">傲慢と偏見</meta><meta refines="#main" property="alternate-script" xml:lang="zh-Hant">傲慢與偏見</meta></dc-metadata><dc:identifier id="uid">urn:uuid:wrapper-refinement-lang</dc:identifier><dc:language>en</dc:language></metadata><manifest><item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest></package>`
+	pub, warnings := readCoverOPF(t, opf)
+	if len(warnings) != 0 {
+		t.Fatalf("warnings = %v", warnings)
+	}
+	if len(pub.Titles) != 1 {
+		t.Fatalf("titles = %+v", pub.Titles)
+	}
+	title := pub.Titles[0]
+	if title.Language != "ja" {
+		t.Fatalf("title language = %q, want ja", title.Language)
+	}
+	want := []epub.LocalizedText{
+		{Text: "傲慢と偏見", Language: "ja"},
+		{Text: "傲慢與偏見", Language: "zh-Hant"},
+	}
+	if !slices.Equal(title.AlternateScripts, want) {
+		t.Fatalf("alternate scripts = %+v, want %+v", title.AlternateScripts, want)
+	}
+}
+
 func TestSubtitlePairingByDisplaySequence(t *testing.T) {
 	t.Run("document order stops at the next main title", func(t *testing.T) {
 		pub, warnings := readBook(t, epubtest.Book{
