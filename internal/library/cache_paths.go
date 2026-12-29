@@ -116,7 +116,7 @@ func resolveCachePaths(rootDir, cacheBase string) (cachePaths, error) {
 	if pathInside(base, root) {
 		return cachePaths{}, fmt.Errorf("%w: choose -cache-dir outside the library", ErrCacheInsideLibrary)
 	}
-	dir := filepath.Join(base, rootKey(root))
+	dir := filepath.Join(base, hashRoot(root))
 	if pathInside(dir, root) {
 		return cachePaths{}, fmt.Errorf("%w: choose -cache-dir outside the library", ErrCacheInsideLibrary)
 	}
@@ -137,6 +137,11 @@ func rootKey(root string) string {
 	if canonical, err := resolveExistingPath(root); err == nil {
 		root = canonical
 	}
+	return hashRoot(root)
+}
+
+// hashRoot derives the cache key for an already-resolved root path.
+func hashRoot(root string) string {
 	sum := sha256.Sum256([]byte(root))
 	return hex.EncodeToString(sum[:16])
 }

@@ -586,3 +586,33 @@ func TestOutOfRangeTimestampsRoundTripThroughCache(t *testing.T) {
 		t.Fatalf("source timestamps = %v/%v known=%v, want %v/%v known=true", ed.source.modTime, ed.source.changeTime, ed.source.changeKnown, low, high)
 	}
 }
+
+func TestResolveCachePathsUsesResolvedRootKey(t *testing.T) {
+	root := t.TempDir()
+	alias := filepath.Join(t.TempDir(), "root-link")
+	if err := os.Symlink(root, alias); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	cacheBase := filepath.Join(t.TempDir(), "cache")
+
+	resolved, err := resolveCachePaths(root, cacheBase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	viaAlias, err := resolveCachePaths(alias, cacheBase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolved.root != viaAlias.root || resolved.dir != viaAlias.dir {
+		t.Fatalf("alias paths = %+v, want %+v", viaAlias, resolved)
+	}
+	if want := filepath.Join(resolved.base, hashRoot(resolved.root)); resolved.dir != want {
+		t.Fatalf("cache dir = %q, want hash of resolved root %q", resolved.dir, want)
+	}
+	if got, want := rootKey(alias), hashRoot(resolved.root); got != want {
+		t.Fatalf("rootKey(alias) = %q, want %q", got, want)
+	}
+	if hashRoot(alias) == hashRoot(resolved.root) {
+		t.Fatal("hashRoot unexpectedly resolved the alias path")
+	}
+}
