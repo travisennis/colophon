@@ -85,7 +85,7 @@ func (s *readingSource) refresh(cfg config.Reading, initial bool) error {
 			return errors.New("reading source unavailable")
 		}
 		contents[f.kind] = b
-		fmt.Fprintf(h, "%s:%x", f.kind, sha256.Sum256(b))
+		_, _ = fmt.Fprintf(h, "%s:%x", f.kind, sha256.Sum256(b))
 	}
 	digest := [32]byte(h.Sum(nil))
 	if digest == s.accepted {
@@ -125,7 +125,7 @@ func (s *readingSource) poll(cfg config.Reading, initial bool, out io.Writer) bo
 	if err := s.refresh(cfg, initial); err != nil {
 		s.candidate = [32]byte{}
 		if !s.failed {
-			fmt.Fprintln(out, "reading refresh deferred")
+			_, _ = fmt.Fprintln(out, "reading refresh deferred")
 		}
 		s.failed = true
 	} else if s.candidate == ([32]byte{}) {
@@ -326,7 +326,7 @@ func (s *readingSource) apply(l *Library) {
 	h := sha256.New()
 	h.Write(l.overlayDigest[:])
 	enc := json.NewEncoder(h)
-	enc.Encode(l.readingShelves)
+	_ = enc.Encode(l.readingShelves)
 	visible := len(l.readingShelves) > 0
 	for i := range l.books {
 		p := &l.books[i].pub
@@ -345,8 +345,8 @@ func (s *readingSource) apply(l *Library) {
 		projection.books[i] = p.Reading
 		if p.Reading != nil {
 			visible = true
-			enc.Encode(p.ID)
-			enc.Encode(p.Reading)
+			_ = enc.Encode(p.ID)
+			_ = enc.Encode(p.Reading)
 		}
 	}
 	if visible {

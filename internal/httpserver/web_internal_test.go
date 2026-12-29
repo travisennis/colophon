@@ -11,7 +11,7 @@ func TestDetailContextSkipsAPIValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer lib.Close()
+	defer func() { _ = lib.Close() }()
 	defaults := library.Query{Shelf: library.Books, Page: 1, Limit: library.DefaultLimit}
 	invalid := defaults
 	invalid.Page = 2 // An empty library has only page one.

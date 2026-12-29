@@ -329,18 +329,18 @@ func (l *Library) OpenSource(id string) (*Source, error) {
 	}
 	info, err := f.Stat()
 	if err != nil {
-		f.Close()
+		_ = f.Close()
 		return nil, ErrUnavailable
 	}
 	if !sourceMatches(src, info) {
-		f.Close()
+		_ = f.Close()
 		return nil, ErrUnavailable
 	}
 	// Whole-second timestamps may come from a coarse filesystem where edits
 	// within the same second leave the change time untouched.
 	if !src.changeKnown || src.changeTime.Nanosecond() == 0 {
 		if err := verifySourceDigest(f, src); err != nil {
-			f.Close()
+			_ = f.Close()
 			return nil, ErrUnavailable
 		}
 	}

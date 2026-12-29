@@ -62,7 +62,7 @@ func TestPrivateReading(t *testing.T) {
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
 		resp := rec.Result()
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		if resp.StatusCode != status {
 			t.Fatalf("%s: got %d want %d", path, resp.StatusCode, status)
 		}

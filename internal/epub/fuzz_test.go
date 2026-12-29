@@ -21,6 +21,6 @@ func FuzzRead(f *testing.F) {
 		if len(data) > 1<<20 {
 			return
 		}
-		epub.Read(bytes.NewReader(data), int64(len(data)))
+		_, _, _ = epub.Read(bytes.NewReader(data), int64(len(data)))
 	})
 }

@@ -383,11 +383,11 @@ func acquireCacheLock(paths cachePaths) (*cacheLock, error) {
 		return nil, err
 	}
 	if err := f.Chmod(0600); err != nil {
-		f.Close()
+		_ = f.Close()
 		return nil, err
 	}
 	if err := lockCacheFile(f); err != nil {
-		f.Close()
+		_ = f.Close()
 		return nil, err
 	}
 	return &cacheLock{file: f}, nil
@@ -420,7 +420,7 @@ func ResetCache(root, cacheBase string) (err error) {
 	if err != nil {
 		return err
 	}
-	defer lock.Close()
+	defer func() { _ = lock.Close() }()
 	return clearManagedCache(paths.dir)
 }
 

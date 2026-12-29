@@ -149,7 +149,7 @@ func TestReadRejectsConcurrentInPlaceRewrite(t *testing.T) {
 			done <- err
 			return
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		for i := 0; ; i++ {
 			select {
 			case <-stop:

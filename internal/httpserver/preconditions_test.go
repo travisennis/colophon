@@ -60,7 +60,7 @@ func requestHeaderValues(t *testing.T, client *http.Client, method, target strin
 		t.Fatal(err)
 	}
 	body, err := io.ReadAll(resp.Body)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if err != nil {
 		t.Fatal(err)
 	}

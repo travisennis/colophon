@@ -45,12 +45,12 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	check := flags.Bool("check", false, "inspect EPUB metadata and report diagnostics")
 	jsonOut := flags.Bool("json", false, "emit -check diagnostics as JSON")
 	resetCache := flags.Bool("reset-cache", false, "remove this library's private cache and exit")
-	flags.Usage = func() { fmt.Fprintln(out, "Usage: colophon [flags] DIRECTORY"); flags.PrintDefaults() }
+	flags.Usage = func() { _, _ = fmt.Fprintln(out, "Usage: colophon [flags] DIRECTORY"); flags.PrintDefaults() }
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if *showVersion {
-		fmt.Fprintf(out, "colophon %s (%s)\n", version, commit)
+		_, _ = fmt.Fprintf(out, "colophon %s (%s)\n", version, commit)
 		return nil
 	}
 	if flags.NArg() != 1 {
@@ -98,7 +98,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		if err := library.ResetCache(dir, *cacheDir); err != nil {
 			return err
 		}
-		fmt.Fprintln(out, "Cache reset.")
+		_, _ = fmt.Fprintln(out, "Cache reset.")
 		return nil
 	}
 	if *check {
@@ -138,9 +138,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    1 << 20,
 	}
-	fmt.Fprintf(out, "Catalog: http://%s/opds\n", ln.Addr())
-	fmt.Fprintf(out, "Library: http://%s/\n", ln.Addr())
-	fmt.Fprintf(out, "Health check: http://%s/healthz\n", ln.Addr())
+	_, _ = fmt.Fprintf(out, "Catalog: http://%s/opds\n", ln.Addr())
+	_, _ = fmt.Fprintf(out, "Library: http://%s/\n", ln.Addr())
+	_, _ = fmt.Fprintf(out, "Health check: http://%s/healthz\n", ln.Addr())
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ln) }()
 	indexCtx, stop := context.WithCancel(context.Background())
@@ -170,7 +170,7 @@ running:
 	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdown); err != nil {
-		srv.Close()
+		_ = srv.Close()
 		cause = errors.Join(cause, err)
 	}
 	stop()
@@ -189,23 +189,23 @@ func writeCheckText(out io.Writer, report library.CheckReport) {
 	for _, file := range report.Files {
 		switch file.Status {
 		case library.StatusError:
-			fmt.Fprintf(out, "%s: error: %s\n", file.Name, file.Error)
+			_, _ = fmt.Fprintf(out, "%s: error: %s\n", file.Name, file.Error)
 		case library.StatusUnavailable:
-			fmt.Fprintf(out, "%s: unavailable: %s\n", file.Name, file.Warnings[0])
+			_, _ = fmt.Fprintf(out, "%s: unavailable: %s\n", file.Name, file.Warnings[0])
 		case library.StatusWarning:
 			for _, warning := range file.Warnings {
-				fmt.Fprintf(out, "%s: warning: %s\n", file.Name, warning)
+				_, _ = fmt.Fprintf(out, "%s: warning: %s\n", file.Name, warning)
 			}
 		}
 	}
 	if c := report.Classifications; c != nil {
-		fmt.Fprintf(out, "Classifications: %d matched, %d unmatched rows, %d books with conflicts\n", c.Matched, c.Unmatched, c.Conflicts)
+		_, _ = fmt.Fprintf(out, "Classifications: %d matched, %d unmatched rows, %d books with conflicts\n", c.Matched, c.Unmatched, c.Conflicts)
 	}
 	totals := report.Totals
 	if totals.Unavailable > 0 {
-		fmt.Fprintf(out, "%d unavailable\n", totals.Unavailable)
+		_, _ = fmt.Fprintf(out, "%d unavailable\n", totals.Unavailable)
 	}
-	fmt.Fprintf(out, "Checked %s: %s, %s, %s\n",
+	_, _ = fmt.Fprintf(out, "Checked %s: %s, %s, %s\n",
 		plural(totals.Files, "EPUB file", "EPUB files"),
 		plural(totals.Books, "book", "books"),
 		plural(totals.Warnings, "warning", "warnings"),

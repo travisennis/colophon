@@ -524,11 +524,11 @@ func TestReadingRequiresExplicitExposure(t *testing.T) {
 	path := filepath.Join(dir, "settings.json")
 	load := func(text string) (config.Config, error) { return config.Load(writeFile(t, path, []byte(text))) }
 	c, err := load(`{"historyCSV":"log","ratingsCSV":"ratings","shortlistCSV":"short","aliasesJSON":"aliases"}`)
-	if err != nil || c.Reading.Active() != (config.Reading{}) {
+	if err != nil || c.Active() != (config.Reading{}) {
 		t.Fatal(c, err)
 	}
 	c, err = load(`{"historyCSV":"log","ratingsCSV":"ratings","shortlistCSV":"short","aliasesJSON":"aliases","exposeReading":"read, shortlist"}`)
-	got := c.Reading.Active()
+	got := c.Active()
 	if err != nil || got.HistoryCSV != filepath.Join(dir, "log") || got.ShortlistCSV != filepath.Join(dir, "short") || got.AliasesJSON != filepath.Join(dir, "aliases") || got.RatingsCSV != "" || got.Enabled("unread") {
 		t.Fatal(got, err)
 	}

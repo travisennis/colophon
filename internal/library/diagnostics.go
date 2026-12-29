@@ -74,7 +74,7 @@ func CheckWithCSV(dir, path string) (CheckReport, error) {
 	if err != nil {
 		return CheckReport{}, sanitizePathError(err)
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 
 	names, err := candidateNamesContext(context.Background(), root)
 	if err != nil {

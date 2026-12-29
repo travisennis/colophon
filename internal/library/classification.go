@@ -100,9 +100,9 @@ func (s *classifications) poll(initial bool, out io.Writer) bool {
 	}
 	if message != s.lastError {
 		if message != "" {
-			fmt.Fprintf(out, "classifications deferred: %s\n", message)
+			_, _ = fmt.Fprintf(out, "classifications deferred: %s\n", message)
 		} else {
-			fmt.Fprintln(out, "classification source recovered")
+			_, _ = fmt.Fprintln(out, "classification source recovered")
 		}
 		s.lastError = message
 	}
@@ -291,7 +291,7 @@ func (s *classifications) apply(base, previous *Library, out io.Writer) *Library
 	}
 
 	if changed && s.table != nil {
-		fmt.Fprintf(out, "classifications: %d matched, %d unmatched rows, %d books with conflicts\n", matched, len(s.table.Rows)-matched, conflicts)
+		_, _ = fmt.Fprintf(out, "classifications: %d matched, %d unmatched rows, %d books with conflicts\n", matched, len(s.table.Rows)-matched, conflicts)
 	}
 	return &view
 }
@@ -336,13 +336,13 @@ func (s *classifications) reuse(base, previous *Library, out io.Writer) *Library
 func (s *classifications) persistOverlayState(base *Library, state *overlayState, out io.Writer) bool {
 	if err := base.cache.saveOverlayState(state); err != nil {
 		if !s.metadataDeferred && out != nil {
-			fmt.Fprintln(out, "overlay metadata deferred")
+			_, _ = fmt.Fprintln(out, "overlay metadata deferred")
 		}
 		s.metadataDeferred = true
 		return false
 	}
 	if s.metadataDeferred && out != nil {
-		fmt.Fprintln(out, "overlay metadata recovered")
+		_, _ = fmt.Fprintln(out, "overlay metadata recovered")
 	}
 	s.metadataDeferred = false
 	s.saved = state

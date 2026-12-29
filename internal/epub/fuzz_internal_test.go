@@ -12,6 +12,6 @@ func FuzzParsePackage(f *testing.F) {
 		if len(data) > 64<<10 {
 			return
 		}
-		parsePackage(data, "OEBPS/content.opf")
+		_, _, _ = parsePackage(data, "OEBPS/content.opf")
 	})
 }

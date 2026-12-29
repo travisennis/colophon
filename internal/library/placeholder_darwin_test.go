@@ -18,7 +18,7 @@ func TestPlaceholderNeverOpenedEvenDuringVerification(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
+	defer func() { _ = l.Close() }()
 	id := l.List()[0].ID
 	for _, name := range []string{"cached.epub", "unknown.epub"} {
 		path := filepath.Join(dir, name)

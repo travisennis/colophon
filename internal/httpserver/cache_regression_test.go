@@ -369,7 +369,7 @@ func TestFeedFreshnessAdvancesAcrossRestarts(t *testing.T) {
 		t.Fatal(err)
 	}
 	if failed, err := library.Open(dir, library.WithCacheDir(cacheBase), library.WithClock(clock.now)); err == nil {
-		failed.Close()
+		_ = failed.Close()
 		t.Fatal("Open accepted a changed empty root")
 	}
 	if err := os.Remove(dir); err != nil {

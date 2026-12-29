@@ -66,7 +66,7 @@ func TestOpenBuildsImmutableSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := io.ReadAll(source.File)
-	source.Close()
+	_ = source.Close()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestBrokenSiblingProducesWarning(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := io.ReadAll(source.File)
-	source.Close()
+	_ = source.Close()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +214,7 @@ func TestOpenSourceRejectsReplacementAndSymlinks(t *testing.T) {
 	}
 	if src, err := lib.OpenSource(book.ID); !errors.Is(err, library.ErrUnavailable) {
 		if src != nil {
-			src.Close()
+			_ = src.Close()
 		}
 		t.Fatalf("symlink replacement err = %v", err)
 	}
@@ -227,7 +227,7 @@ func TestOpenSourceRejectsReplacementAndSymlinks(t *testing.T) {
 	}
 	if src, err := lib.OpenSource(book.ID); !errors.Is(err, library.ErrUnavailable) {
 		if src != nil {
-			src.Close()
+			_ = src.Close()
 		}
 		t.Fatalf("regular replacement err = %v", err)
 	}
@@ -251,7 +251,7 @@ func TestOpenSourceRejectsSameSizeEditWithRestoredMtime(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := f.WriteAt(changed, 0); err != nil {
-		f.Close()
+		_ = f.Close()
 		t.Fatal(err)
 	}
 	if err := f.Close(); err != nil {
@@ -270,7 +270,7 @@ func TestOpenSourceRejectsSameSizeEditWithRestoredMtime(t *testing.T) {
 
 	if src, err := lib.OpenSource(book.ID); !errors.Is(err, library.ErrUnavailable) {
 		if src != nil {
-			src.Close()
+			_ = src.Close()
 		}
 		t.Fatalf("same-size edit with restored mtime err = %v", err)
 	}
@@ -300,6 +300,6 @@ func openLibraryWithCache(t *testing.T, dir, cacheBase string, opts ...library.O
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { lib.Close() })
+	t.Cleanup(func() { _ = lib.Close() })
 	return lib
 }

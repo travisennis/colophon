@@ -27,7 +27,7 @@ func TestLiveClassifications(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := raw.List()[0].ID
-	raw.Close()
+	_ = raw.Close()
 	write := func(name, data string) {
 		t.Helper()
 		tmp := filepath.Join(state, "temp")

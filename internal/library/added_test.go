@@ -71,7 +71,7 @@ func TestFileDatesAndLegacyUpgrade(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { l.Close() })
+		t.Cleanup(func() { _ = l.Close() })
 		return l
 	}
 	put("z.epub", "Zulu")
@@ -107,7 +107,7 @@ func TestFileDatesAndLegacyUpgrade(t *testing.T) {
 		}
 	}
 	checkRecent(l, "Zulu")
-	l.Close()
+	_ = l.Close()
 
 	now = first.Add(time.Hour)
 	put("later.epub", "Later")
@@ -119,7 +119,7 @@ func TestFileDatesAndLegacyUpgrade(t *testing.T) {
 			t.Fatalf("later addition used file date %v", b.Added)
 		}
 	}
-	l.Close()
+	_ = l.Close()
 	// Recreate the legacy timestamp tie while retaining the later addition.
 	db := openTestDB(t, dir, base)
 	if _, err := db.Exec("UPDATE editions SET added_sec=?, added_nsec=? WHERE filename <> 'later.epub'", first.Unix(), first.Nanosecond()); err != nil {
@@ -133,7 +133,7 @@ func TestFileDatesAndLegacyUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	if broken, err := Open(dir, WithCacheDir(base)); err == nil {
-		broken.Close()
+		_ = broken.Close()
 		t.Fatal("expected migration to roll back")
 	}
 	if queryCount(t, db, "SELECT count(*) FROM editions WHERE added_sec=? AND added_nsec=?", first.Unix(), first.Nanosecond()) != 2 {
@@ -142,7 +142,7 @@ func TestFileDatesAndLegacyUpgrade(t *testing.T) {
 	if _, err := db.Exec("DROP TRIGGER reject_seed"); err != nil {
 		t.Fatal(err)
 	}
-	db.Close()
+	_ = db.Close()
 
 	now = now.Add(time.Hour)
 	l = open()
@@ -158,13 +158,13 @@ func TestFileDatesAndLegacyUpgrade(t *testing.T) {
 		}
 	}
 	generation = l.Generation()
-	l.Close()
+	_ = l.Close()
 	now = now.Add(time.Hour)
 	l = open()
 	if l.SourceOpens() != 0 || l.Generation() != generation {
 		t.Fatal("repeated migration")
 	}
-	l.Close()
+	_ = l.Close()
 
 	if err := os.Rename(filepath.Join(dir, "z.epub"), filepath.Join(dir, "renamed.epub")); err != nil {
 		t.Fatal(err)

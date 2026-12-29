@@ -76,7 +76,7 @@ func openTestDB(t *testing.T, dir, cacheBase string) *sql.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { _ = db.Close() })
 	return db
 }
 
@@ -149,7 +149,7 @@ func TestCacheStoresNormalizedTablesAndTransactionalGenerations(t *testing.T) {
 		}
 		tables[name] = true
 	}
-	rows.Close()
+	_ = rows.Close()
 	for _, want := range []string{
 		"cache_meta", "generations", "catalog_state", "editions", "sources",
 		"titles", "title_alternate_scripts", "people", "person_alternate_names",
@@ -184,7 +184,7 @@ func TestCacheStoresNormalizedTablesAndTransactionalGenerations(t *testing.T) {
 	if got := queryCount(t, db, "SELECT count(*) FROM search_lists"); got == 0 {
 		t.Fatal("search_lists has no normalized rows")
 	}
-	db.Close()
+	_ = db.Close()
 
 	// An unchanged warm start must not write another generation.
 	now = t1.Add(time.Hour)
@@ -195,13 +195,13 @@ func TestCacheStoresNormalizedTablesAndTransactionalGenerations(t *testing.T) {
 	if opens := warm.SourceOpens(); opens != 0 {
 		t.Fatalf("warm opens = %d, want 0", opens)
 	}
-	warm.Close()
+	_ = warm.Close()
 
 	db = openTestDB(t, dir, cacheBase)
 	if got := queryCount(t, db, "SELECT count(*) FROM generations"); got != 1 {
 		t.Fatalf("unchanged warm start wrote generations = %d", got)
 	}
-	db.Close()
+	_ = db.Close()
 
 	// Replacing the book commits generation 2 atomically and prunes generation 1.
 	now = t1.Add(2 * time.Hour)
@@ -213,7 +213,7 @@ func TestCacheStoresNormalizedTablesAndTransactionalGenerations(t *testing.T) {
 	if opens := changed.SourceOpens(); opens != 1 {
 		t.Fatalf("replacement opens = %d, want 1", opens)
 	}
-	changed.Close()
+	_ = changed.Close()
 
 	db = openTestDB(t, dir, cacheBase)
 	if got := queryCount(t, db, "SELECT count(*) FROM generations"); got != 1 {
@@ -347,7 +347,7 @@ func TestCacheRejectsDuplicatePublicIDsBeforePublishing(t *testing.T) {
 	if got := queryCount(t, db, "SELECT count(*) FROM editions"); got != 0 {
 		t.Fatalf("rejected generation published %d editions", got)
 	}
-	db.Close()
+	_ = db.Close()
 
 	// Removing the new files leaves the previously committed empty catalog and
 	// its timestamp intact even though the failed scan happened at a later time.
@@ -362,7 +362,7 @@ func TestCacheRejectsDuplicatePublicIDsBeforePublishing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer after.Close()
+	defer func() { _ = after.Close() }()
 	if opens := after.SourceOpens(); opens != 0 {
 		t.Fatalf("after failed scan opens = %d, want 0", opens)
 	}
@@ -385,13 +385,13 @@ func TestCacheVersionMismatchRebuilds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first.Close()
+	_ = first.Close()
 
 	db := openTestDB(t, dir, cacheBase)
 	if _, err := db.Exec("PRAGMA user_version = 999"); err != nil {
 		t.Fatal(err)
 	}
-	db.Close()
+	_ = db.Close()
 
 	now = t1.Add(100 * time.Millisecond)
 	second, err := Open(dir, WithCacheDir(cacheBase), WithClock(func() time.Time { return now }))
@@ -407,7 +407,7 @@ func TestCacheVersionMismatchRebuilds(t *testing.T) {
 	if books := second.List(); len(books) != 1 || books[0].Title != "Versioned" {
 		t.Fatalf("books after schema rebuild = %+v", books)
 	}
-	second.Close()
+	_ = second.Close()
 
 	db = openTestDB(t, dir, cacheBase)
 	var userVersion int
@@ -420,7 +420,7 @@ func TestCacheVersionMismatchRebuilds(t *testing.T) {
 	if _, err := db.Exec("UPDATE cache_meta SET meta_value = '999' WHERE meta_key = 'extractor_version'"); err != nil {
 		t.Fatal(err)
 	}
-	db.Close()
+	_ = db.Close()
 
 	now = t1.Add(200 * time.Millisecond)
 	third, err := Open(dir, WithCacheDir(cacheBase), WithClock(func() time.Time { return now }))
@@ -433,7 +433,7 @@ func TestCacheVersionMismatchRebuilds(t *testing.T) {
 	if !third.CatalogUpdated().Equal(now) {
 		t.Fatalf("extractor rebuild CatalogUpdated = %v, want %v", third.CatalogUpdated(), now)
 	}
-	third.Close()
+	_ = third.Close()
 
 	db = openTestDB(t, dir, cacheBase)
 	var extractor string
@@ -500,14 +500,14 @@ func TestGenerationCommitRollbackPreservesCurrent(t *testing.T) {
 	if got := queryTime(t, db, "SELECT catalog_updated_sec, catalog_updated_nsec FROM generations"); !got.Equal(t1) {
 		t.Fatalf("rolled-back transaction changed timestamp to %v, want %v", got, t1)
 	}
-	db.Close()
+	_ = db.Close()
 
 	now = t1.Add(2 * time.Hour)
 	after, err := Open(dir, WithCacheDir(cacheBase), WithClock(func() time.Time { return now }))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer after.Close()
+	defer func() { _ = after.Close() }()
 	if !after.CatalogUpdated().Equal(t1) {
 		t.Fatalf("CatalogUpdated after rollback = %v, want %v", after.CatalogUpdated(), t1)
 	}
@@ -568,7 +568,7 @@ func TestOutOfRangeTimestampsRoundTripThroughCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func() { _ = store.Close() }()
 	got, err := store.loadCurrent()
 	if err != nil {
 		t.Fatal(err)

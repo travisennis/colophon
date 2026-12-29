@@ -56,7 +56,7 @@ func TestOverlayTimestampsSurviveWarmRestarts(t *testing.T) {
 	if firstDigest == ([32]byte{}) {
 		t.Fatal("overlay produced an empty digest")
 	}
-	first.Close()
+	_ = first.Close()
 
 	// A live-style edit in the next process advances only the changed book and
 	// the catalog timestamp.
@@ -75,7 +75,7 @@ func TestOverlayTimestampsSurviveWarmRestarts(t *testing.T) {
 	if editedDigest == firstDigest {
 		t.Fatal("visible edit did not change the overlay digest")
 	}
-	edited.Close()
+	_ = edited.Close()
 
 	// Reopening the cache without an overlay change preserves CatalogUpdated,
 	// the edited book's timestamp, the untouched book's timestamp, and the
@@ -93,7 +93,7 @@ func TestOverlayTimestampsSurviveWarmRestarts(t *testing.T) {
 	if warm.ClassificationDigest() != editedDigest {
 		t.Fatalf("warm digest changed: %x -> %x", editedDigest, warm.ClassificationDigest())
 	}
-	warm.Close()
+	_ = warm.Close()
 
 	// An edit made while the cache is closed advances at the new scan clock
 	// and leaves the previously edited book's timestamp intact.
@@ -105,7 +105,7 @@ func TestOverlayTimestampsSurviveWarmRestarts(t *testing.T) {
 	if !later.CatalogUpdated().Equal(t3) || !books["a.epub"].Updated.Equal(t1) || !books["b.epub"].Updated.Equal(t3) {
 		t.Fatalf("later timestamps = %v / %v / %v, want %v / %v / %v", later.CatalogUpdated(), books["a.epub"].Updated, books["b.epub"].Updated, t3, t1, t3)
 	}
-	later.Close()
+	_ = later.Close()
 
 	// A rolled-back scan clock still advances monotonically past the prior
 	// visible overlay timestamp.
@@ -117,7 +117,7 @@ func TestOverlayTimestampsSurviveWarmRestarts(t *testing.T) {
 	if !rolledBack.CatalogUpdated().Equal(want) || !books["a.epub"].Updated.Equal(want) || !books["b.epub"].Updated.Equal(t3) {
 		t.Fatalf("rolled-back timestamps = %v / %v / %v, want %v / %v / %v", rolledBack.CatalogUpdated(), books["a.epub"].Updated, books["b.epub"].Updated, want, want, t3)
 	}
-	rolledBack.Close()
+	_ = rolledBack.Close()
 }
 
 func TestReadingOverlayTimestampsSurviveWarmRestarts(t *testing.T) {
@@ -146,7 +146,7 @@ func TestReadingOverlayTimestampsSurviveWarmRestarts(t *testing.T) {
 	if firstDigest == ([32]byte{}) {
 		t.Fatal("reading overlay produced an empty digest")
 	}
-	first.Close()
+	_ = first.Close()
 
 	t1 := t0.Add(2 * time.Hour)
 	now = t1
@@ -160,7 +160,7 @@ func TestReadingOverlayTimestampsSurviveWarmRestarts(t *testing.T) {
 	if editedDigest == firstDigest {
 		t.Fatal("visible reading edit did not change the overlay digest")
 	}
-	edited.Close()
+	_ = edited.Close()
 
 	t2 := t1.Add(time.Hour)
 	now = t2
@@ -172,7 +172,7 @@ func TestReadingOverlayTimestampsSurviveWarmRestarts(t *testing.T) {
 	if warm.ClassificationDigest() != editedDigest || p.Reading == nil || len(p.Reading.Dates) != 1 || p.Reading.Dates[0] != "2021-02-01" {
 		t.Fatalf("warm reading projection = %x / %+v", warm.ClassificationDigest(), p.Reading)
 	}
-	warm.Close()
+	_ = warm.Close()
 
 	t3 := t2.Add(time.Hour)
 	now = t3
@@ -182,7 +182,7 @@ func TestReadingOverlayTimestampsSurviveWarmRestarts(t *testing.T) {
 	if !later.CatalogUpdated().Equal(t3) || !p.Updated.Equal(t3) || p.Reading == nil || len(p.Reading.Dates) != 1 || p.Reading.Dates[0] != "2022-03-01" {
 		t.Fatalf("later reading timestamps = %v / %v / %+v", later.CatalogUpdated(), p.Updated, p.Reading)
 	}
-	later.Close()
+	_ = later.Close()
 }
 
 func TestLiveWarmRestartPreservesOverlayTimestamps(t *testing.T) {
@@ -197,7 +197,7 @@ func TestLiveWarmRestartPreservesOverlayTimestamps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw.Close()
+	_ = raw.Close()
 
 	var nanos atomic.Int64
 	nanos.Store(t0.UnixNano())
@@ -316,7 +316,7 @@ func TestOverlayMetadataInvalidatedOnCacheRebuild(t *testing.T) {
 		return l
 	}
 	first := open()
-	first.Close()
+	_ = first.Close()
 	t1 := t0.Add(time.Hour)
 	now = t1
 	replaceFile(t, csv, csvHeader+classificationRow("book.epub", "fiction", "horror"))
@@ -324,7 +324,7 @@ func TestOverlayMetadataInvalidatedOnCacheRebuild(t *testing.T) {
 	if !edited.CatalogUpdated().Equal(t1) {
 		t.Fatalf("edited CatalogUpdated = %v, want %v", edited.CatalogUpdated(), t1)
 	}
-	edited.Close()
+	_ = edited.Close()
 
 	// Schema rebuild discards private overlay metadata and derives the visible
 	// timestamps from the rebuilt scan clock again.
@@ -345,7 +345,7 @@ func TestOverlayMetadataInvalidatedOnCacheRebuild(t *testing.T) {
 	if p.Classification == nil || p.Classification.Genres[0] != "horror" {
 		t.Fatalf("rebuilt classification = %+v", p.Classification)
 	}
-	rebuilt.Close()
+	_ = rebuilt.Close()
 
 	// Extractor rebuild behaves the same way.
 	db = openTestDB(t, dir, cache)
@@ -365,7 +365,7 @@ func TestOverlayMetadataInvalidatedOnCacheRebuild(t *testing.T) {
 	if p.Classification == nil || p.Classification.Genres[0] != "horror" {
 		t.Fatalf("extractor rebuilt classification = %+v", p.Classification)
 	}
-	rebuilt.Close()
+	_ = rebuilt.Close()
 }
 
 func TestMalformedOverlayMetadataIsIgnored(t *testing.T) {
@@ -385,7 +385,7 @@ func TestMalformedOverlayMetadataIsIgnored(t *testing.T) {
 		return l
 	}
 	first := open()
-	first.Close()
+	_ = first.Close()
 
 	db := openTestDB(t, dir, cache)
 	if _, err := db.Exec("UPDATE cache_meta SET meta_value = 'not-json' WHERE meta_key = ?", overlayStateMetaKey); err != nil {
@@ -400,5 +400,5 @@ func TestMalformedOverlayMetadataIsIgnored(t *testing.T) {
 	if !recovered.CatalogUpdated().Equal(t0) || !p.Updated.Equal(t0) || p.Classification == nil || p.Classification.Genres[0] != "fantasy" {
 		t.Fatalf("recovered overlay = %v / %v / %+v", recovered.CatalogUpdated(), p.Updated, p.Classification)
 	}
-	recovered.Close()
+	_ = recovered.Close()
 }

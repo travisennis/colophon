@@ -31,7 +31,7 @@ func TestOpenSourceDigestFallbackDetectsSameSizeEdit(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := io.ReadAll(src.File)
-	src.Close()
+	_ = src.Close()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,7 @@ func TestOpenSourceDigestFallbackDetectsSameSizeEdit(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := f.WriteAt(changed, 0); err != nil {
-		f.Close()
+		_ = f.Close()
 		t.Fatal(err)
 	}
 	if err := f.Close(); err != nil {
@@ -62,7 +62,7 @@ func TestOpenSourceDigestFallbackDetectsSameSizeEdit(t *testing.T) {
 
 	if src, err := lib.OpenSource(book.ID); !errors.Is(err, ErrUnavailable) {
 		if src != nil {
-			src.Close()
+			_ = src.Close()
 		}
 		t.Fatalf("same-size edit with restored mtime err = %v", err)
 	}
@@ -74,6 +74,6 @@ func openLibrary(t *testing.T, dir string) *Library {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { lib.Close() })
+	t.Cleanup(func() { _ = lib.Close() })
 	return lib
 }

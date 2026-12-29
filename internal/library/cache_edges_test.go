@@ -29,7 +29,7 @@ func TestOutOfRangeCatalogClockSurvivesWarmStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer warm.Close()
+	defer func() { _ = warm.Close() }()
 	if warm.SourceOpens() != 0 || !warm.CatalogUpdated().Equal(stamp) || !warm.List()[0].Updated.Equal(stamp) {
 		t.Fatalf("warm timestamps = %v / %v, opens=%d, want %v", warm.CatalogUpdated(), warm.List()[0].Updated, warm.SourceOpens(), stamp)
 	}
@@ -70,7 +70,7 @@ func TestCachePathConflictPreservesDirectory(t *testing.T) {
 	}
 	l, err := library.Open(dir, library.WithCacheDir(cache))
 	if err == nil {
-		l.Close()
+		_ = l.Close()
 		t.Error("opened cache over directory")
 	}
 	if _, err := os.Stat(sentinel); err != nil {
@@ -218,7 +218,7 @@ func TestCaseVariantRootSharesCacheKeyAndLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer warm.Close()
+	defer func() { _ = warm.Close() }()
 	if opens := warm.SourceOpens(); opens != 0 {
 		t.Fatalf("case-variant warm start opened %d sources, want 0", opens)
 	}

@@ -100,7 +100,7 @@ func (v *Live) RunPrepared(ctx context.Context, prepared *Prepared, interval tim
 	}
 	owner, prev := prepared.owner, prepared.prev
 	prepared.owner, prepared.prev = nil, nil
-	defer owner.Close()
+	defer func() { _ = owner.Close() }()
 	defer v.current.Store(nil)
 	snapshot := func() *Library {
 		return &Library{
@@ -134,7 +134,7 @@ func (v *Live) RunPrepared(ctx context.Context, prepared *Prepared, interval tim
 		warm := snapshot()
 		entries := make([]entry, len(prev.editions))
 		for i, e := range prev.editions {
-			entries[i] = entry{pub: e.pub, source: e.source}
+			entries[i] = entry(e)
 		}
 		warm.setEntries(entries, prev.catalogUpdated, prev.number)
 		publish(warm)
@@ -166,7 +166,7 @@ func (v *Live) RunPrepared(ctx context.Context, prepared *Prepared, interval tim
 				message = pathErr.Err.Error()
 			}
 			if message != lastError {
-				fmt.Fprintf(out, "scan deferred: %s; retrying\n", message)
+				_, _ = fmt.Fprintf(out, "scan deferred: %s; retrying\n", message)
 			}
 			lastError = message
 		} else {
@@ -174,21 +174,21 @@ func (v *Live) RunPrepared(ctx context.Context, prepared *Prepared, interval tim
 			prev = next.cached()
 			publish(next)
 			if lastError != "" {
-				fmt.Fprintln(out, "scan recovered")
+				_, _ = fmt.Fprintln(out, "scan recovered")
 				lastError = ""
 			}
 			if !slices.Equal(warnings, next.warnings) {
 				for _, w := range next.warnings {
-					fmt.Fprintf(out, "warning: %s: %s\n", w.Name, w.Message)
+					_, _ = fmt.Fprintf(out, "warning: %s: %s\n", w.Name, w.Message)
 				}
 				if len(next.warnings) == 0 {
-					fmt.Fprintln(out, "book warnings cleared")
+					_, _ = fmt.Fprintln(out, "book warnings cleared")
 				}
 				warnings = next.warnings
 			}
 			if firstScan || changed || mode.verify {
 				firstScan = false
-				fmt.Fprintf(out, "scan complete: %d books, %d source opens, %d warnings\n", len(next.books), next.SourceOpens(), len(warnings))
+				_, _ = fmt.Fprintf(out, "scan complete: %d books, %d source opens, %d warnings\n", len(next.books), next.SourceOpens(), len(warnings))
 			}
 			mode.verify = false
 			// Run after publication on the background indexer. No newer scan
@@ -216,7 +216,7 @@ func (v *Live) RunPrepared(ctx context.Context, prepared *Prepared, interval tim
 func (l *Library) cached() *cachedGeneration {
 	gen := &cachedGeneration{number: l.generation, catalogUpdated: l.catalogUpdated, rootIdentity: l.rootID, editions: make([]cachedEdition, len(l.books))}
 	for i, e := range l.books {
-		gen.editions[i] = cachedEdition{pub: e.pub, source: e.source}
+		gen.editions[i] = cachedEdition(e)
 	}
 	return gen
 }

@@ -93,7 +93,7 @@ func Match(left, right Identity, aliases Aliases) Strength {
 	if sharedISBN {
 		// Contradictory descriptive metadata must not be hidden by an ISBN.
 		if (len(left.authorKeys) > 0 && len(right.authorKeys) > 0 && !author) ||
-			(len(left.titleKeys) > 0 && len(right.titleKeys) > 0 && !(title || loose)) {
+			(len(left.titleKeys) > 0 && len(right.titleKeys) > 0 && !title && !loose) {
 			return Possible
 		}
 		return Confirmed

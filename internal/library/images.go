@@ -107,7 +107,7 @@ func cachedJPEG(name string) []byte {
 	if err != nil {
 		return nil
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	b, err := io.ReadAll(io.LimitReader(f, 2<<20))
 	if err != nil || !bytes.HasPrefix(b, []byte{0xff, 0xd8}) || !bytes.HasSuffix(b, []byte{0xff, 0xd9}) {
 		return nil
@@ -126,7 +126,7 @@ func cachedJPEGSize(name string) (int64, bool) {
 	if err != nil {
 		return 0, false
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	var frame [4]byte
 	if _, err := f.ReadAt(frame[:2], 0); err != nil {
 		return 0, false
@@ -146,7 +146,7 @@ func saveJPEG(name string, b []byte) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(f.Name())
+	defer func() { _ = os.Remove(f.Name()) }()
 	_, err = f.Write(b)
 	closeErr := f.Close()
 	if err != nil {
@@ -286,7 +286,7 @@ func (l *Library) loadCoverRaster(ctx context.Context, e *entry, digest [32]byte
 	if err != nil {
 		return nil, err
 	}
-	defer src.Close()
+	defer func() { _ = src.Close() }()
 	data, readErr := epub.CoverData(src.File, src.Size, *e.pub.Cover)
 	info, err := src.File.Stat()
 	if err != nil || !sourceMatches(e.source, info) {

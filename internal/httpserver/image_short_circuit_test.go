@@ -417,7 +417,7 @@ func TestImageFailuresNeverBecomeNotModified(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { lib.Close() })
+		t.Cleanup(func() { _ = lib.Close() })
 		book, ok := lib.Get(id)
 		if !ok || !book.Stale || book.Cover == nil {
 			t.Fatalf("preserved stale book = %+v, %v", book, ok)
@@ -457,7 +457,7 @@ func TestImageFailuresNeverBecomeNotModified(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { lib.Close() })
+		t.Cleanup(func() { _ = lib.Close() })
 		book := lib.List()[0]
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()

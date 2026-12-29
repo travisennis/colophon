@@ -56,7 +56,7 @@ func publish(dir, name string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(f.Name())
+	defer func() { _ = os.Remove(f.Name()) }()
 	_, err = f.Write(data)
 	closeErr := f.Close()
 	if err != nil {

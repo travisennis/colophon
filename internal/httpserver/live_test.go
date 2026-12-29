@@ -97,7 +97,7 @@ func TestLiveRefreshAndRecovery(t *testing.T) {
 	}
 	defer func() {
 		if _, err := os.Stat(moved); err == nil {
-			os.Rename(moved, dir)
+			_ = os.Rename(moved, dir)
 		}
 	}()
 	if err := os.Mkdir(dir, 0700); err != nil {

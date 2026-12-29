@@ -46,7 +46,7 @@ func TestCatalogETagStableAcrossWarmOverlayRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw.Close()
+	_ = raw.Close()
 
 	start := func() (*library.Live, context.CancelFunc, chan error) {
 		live := library.NewLive()

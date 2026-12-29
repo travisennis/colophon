@@ -31,7 +31,7 @@ func TestWarmRefreshAndCoalescing(t *testing.T) {
 		t.Fatal(err)
 	}
 	timestamp := first.CatalogUpdated()
-	first.Close()
+	_ = first.Close()
 	live := NewLive()
 	ctx, cancel := context.WithCancel(context.Background())
 	gate := make(chan struct{})
@@ -127,7 +127,7 @@ func TestCanceledRefreshNeverPublishes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
+	defer func() { _ = l.Close() }()
 	if l.SourceOpens() != 1 {
 		t.Fatal("canceled generation was persisted")
 	}
@@ -140,7 +140,7 @@ func TestEmptyRequiresConfirmation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
+	defer func() { _ = l.Close() }()
 	prev := l.cached()
 	if err := os.Remove(filepath.Join(dir, "one.epub")); err != nil {
 		t.Fatal(err)

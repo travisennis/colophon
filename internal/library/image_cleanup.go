@@ -32,7 +32,10 @@ func (l *Library) obsoleteImage(name string) bool {
 		return false
 	}
 	var digest [32]byte
-	hex.Decode(digest[:], []byte(m[1])) // exact lowercase hex checked above
+	// The managed name pattern guarantees exact lowercase hex.
+	if _, err := hex.Decode(digest[:], []byte(m[1])); err != nil {
+		return false
+	}
 	_, live := l.imageDigests[digest]
 	return !live || m[2] != imageRecipe
 }
@@ -46,10 +49,10 @@ type imageSweep struct {
 
 func (s *imageSweep) close() {
 	if s.cursor != nil {
-		s.cursor.Close()
+		_ = s.cursor.Close()
 	}
 	if s.root != nil {
-		s.root.Close()
+		_ = s.root.Close()
 	}
 	*s = imageSweep{}
 }
@@ -102,7 +105,7 @@ func (s *imageSweep) run(ctx context.Context, l *Library, out io.Writer) {
 	if err := s.open(l.images); err != nil {
 		s.close()
 		if !errors.Is(err, os.ErrNotExist) {
-			fmt.Fprintln(out, "image cleanup deferred: cache unavailable")
+			_, _ = fmt.Fprintln(out, "image cleanup deferred: cache unavailable")
 		}
 		return
 	}
@@ -111,7 +114,7 @@ func (s *imageSweep) run(ctx context.Context, l *Library, out io.Writer) {
 		defer s.close()
 	}
 	if err != nil && !errors.Is(err, io.EOF) {
-		fmt.Fprintln(out, "image cleanup deferred: directory read failed")
+		_, _ = fmt.Fprintln(out, "image cleanup deferred: directory read failed")
 		return
 	}
 	cutoff := time.Now().Add(-imageGrace)
@@ -140,7 +143,7 @@ func (s *imageSweep) run(ctx context.Context, l *Library, out io.Writer) {
 		}
 	}
 	if files+failed > 0 {
-		fmt.Fprintf(out, "image cleanup: %d files, %d bytes reclaimed, %d failures\n", files, bytes, failed)
+		_, _ = fmt.Fprintf(out, "image cleanup: %d files, %d bytes reclaimed, %d failures\n", files, bytes, failed)
 	}
 }
 

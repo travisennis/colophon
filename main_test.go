@@ -266,7 +266,7 @@ func TestRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer lib.Close()
+	defer func() { _ = lib.Close() }()
 	handler := httpserver.New(lib)
 	for path, want := range map[string]int{"/healthz": 200, "/": 200, "/api/books": 200, "/book.epub": 404, "/opds": 200, "/opds/books": 200} {
 		w := httptest.NewRecorder()
@@ -311,7 +311,7 @@ func TestRunPrintsWarningsAndServesCatalog(t *testing.T) {
 		t.Fatal(err)
 	}
 	body, err := io.ReadAll(resp.Body)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -579,7 +579,7 @@ func TestExplicitEmptyConfigDisablesDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("/opds/genres with explicit empty config = %d, want 404", resp.StatusCode)
 	}
@@ -745,7 +745,7 @@ func TestDefaultConfigCreatedWhileRunning(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		body, err := io.ReadAll(resp.Body)
 		if err != nil {
 			t.Fatal(err)

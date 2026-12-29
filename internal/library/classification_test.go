@@ -105,7 +105,7 @@ func TestClassificationsStaySeparate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer clean.Close()
+	defer func() { _ = clean.Close() }()
 	raw := clean.List()[0]
 	if clean.SourceOpens() != 0 || raw.Classification != nil || raw.ID != p.ID || strings.Contains(raw.Search.Text, "fantasy") || raw.Series[0].Position != 8 {
 		t.Fatal("CSV leaked into cache")

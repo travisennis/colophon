@@ -407,11 +407,11 @@ func openCacheStoreOnce(cacheDir string) (*cacheStore, error) {
 	db.SetMaxIdleConns(1)
 	s := &cacheStore{db: db, path: dbPath}
 	if err := s.configure(); err != nil {
-		db.Close()
+		_ = db.Close()
 		return nil, err
 	}
 	if err := s.ensureSchema(); err != nil {
-		db.Close()
+		_ = db.Close()
 		return nil, err
 	}
 	return s, nil
@@ -430,7 +430,7 @@ func ensurePrivateFile(path string, perm os.FileMode) error {
 		return err
 	}
 	if err := f.Chmod(perm); err != nil {
-		f.Close()
+		_ = f.Close()
 		return err
 	}
 	return f.Close()
@@ -497,7 +497,7 @@ func (s *cacheStore) cacheTables() (map[string]bool, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	tables := make(map[string]bool, len(managedCacheTables))
 	for rows.Next() {
 		var name string
@@ -517,7 +517,7 @@ func (s *cacheStore) createSchema() error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	for _, statement := range schemaStatements {
 		if _, err := tx.Exec(statement); err != nil {
 			return err
@@ -764,7 +764,7 @@ func (s *cacheStore) loadEditions(generation int64) ([]Publication, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var pubs []Publication
 	for rows.Next() {
 		var (
@@ -812,7 +812,7 @@ func (s *cacheStore) loadSources(generation int64, pubByID map[string]*Publicati
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := make(map[string]sourceRef, len(pubByID))
 	for rows.Next() {
 		var (
@@ -873,17 +873,17 @@ func (s *cacheStore) loadTitles(generation int64, pubByID map[string]*Publicatio
 		var editionID, titleID, text, titleType, language, fileAs string
 		var ord, displaySeq int
 		if err := rows.Scan(&editionID, &ord, &titleID, &text, &titleType, &language, &fileAs, &displaySeq); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return err
 		}
 		pub, ok := pubByID[editionID]
 		if !ok {
-			rows.Close()
+			_ = rows.Close()
 			return invalidCache("cached title references unknown edition %q", editionID)
 		}
 		idx := len(pub.Titles)
 		if idx != ord {
-			rows.Close()
+			_ = rows.Close()
 			return invalidCache("cached title order is invalid")
 		}
 		pub.Titles = append(pub.Titles, epub.Title{
@@ -898,17 +898,17 @@ func (s *cacheStore) loadTitles(generation int64, pubByID map[string]*Publicatio
 		byOrd[ord] = idx
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		_ = rows.Close()
 		return err
 	}
-	rows.Close()
+	_ = rows.Close()
 
 	altRows, err := s.db.Query(`SELECT edition_id, title_ord, ord, text_value, language
 		FROM title_alternate_scripts WHERE generation = ? ORDER BY edition_id, title_ord, ord`, generation)
 	if err != nil {
 		return err
 	}
-	defer altRows.Close()
+	defer func() { _ = altRows.Close() }()
 	for altRows.Next() {
 		var editionID, text, language string
 		var titleOrd, ord int
@@ -941,17 +941,17 @@ func (s *cacheStore) loadPeople(generation int64, pubByID map[string]*Publicatio
 		var editionID, personID, kind, name, role, roleScheme, fileAs, language string
 		var ord int
 		if err := rows.Scan(&editionID, &ord, &personID, &kind, &name, &role, &roleScheme, &fileAs, &language); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return err
 		}
 		pub, ok := pubByID[editionID]
 		if !ok {
-			rows.Close()
+			_ = rows.Close()
 			return invalidCache("cached person references unknown edition %q", editionID)
 		}
 		idx := len(pub.People)
 		if idx != ord {
-			rows.Close()
+			_ = rows.Close()
 			return invalidCache("cached person order is invalid")
 		}
 		pub.People = append(pub.People, epub.Person{
@@ -966,17 +966,17 @@ func (s *cacheStore) loadPeople(generation int64, pubByID map[string]*Publicatio
 		byOrd[ord] = idx
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		_ = rows.Close()
 		return err
 	}
-	rows.Close()
+	_ = rows.Close()
 
 	altRows, err := s.db.Query(`SELECT edition_id, person_ord, ord, text_value, language
 		FROM person_alternate_names WHERE generation = ? ORDER BY edition_id, person_ord, ord`, generation)
 	if err != nil {
 		return err
 	}
-	defer altRows.Close()
+	defer func() { _ = altRows.Close() }()
 	for altRows.Next() {
 		var editionID, text, language string
 		var personOrd, ord int
@@ -1010,16 +1010,16 @@ func (s *cacheStore) loadDates(generation int64, pubByID map[string]*Publication
 		var editionID, dateID, original, event string
 		var ord, year, month, day, precision, hasInstant int
 		if err := rows.Scan(&editionID, &ord, &dateID, &original, &year, &month, &day, &precision, &event, &hasInstant); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return err
 		}
 		pub, ok := pubByID[editionID]
 		if !ok {
-			rows.Close()
+			_ = rows.Close()
 			return invalidCache("cached date references unknown edition %q", editionID)
 		}
 		if len(pub.Dates) != ord {
-			rows.Close()
+			_ = rows.Close()
 			return invalidCache("cached date order is invalid")
 		}
 		date := epub.Date{
@@ -1036,17 +1036,17 @@ func (s *cacheStore) loadDates(generation int64, pubByID map[string]*Publication
 		pub.Dates = append(pub.Dates, date)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		_ = rows.Close()
 		return err
 	}
-	rows.Close()
+	_ = rows.Close()
 
 	pubRows, err := s.db.Query(`SELECT edition_id, date_id, original_text, year, month, day, precision, event, has_instant
 		FROM publication_dates WHERE generation = ?`, generation)
 	if err != nil {
 		return err
 	}
-	defer pubRows.Close()
+	defer func() { _ = pubRows.Close() }()
 	for pubRows.Next() {
 		var editionID, dateID, original, event string
 		var year, month, day, precision, hasInstant int
@@ -1079,7 +1079,7 @@ func (s *cacheStore) loadIdentifiers(generation int64, pubByID map[string]*Publi
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var editionID, id, value, scheme, schemeSystem string
 		var ord, isPrimary, isWork int
@@ -1107,7 +1107,7 @@ func (s *cacheStore) loadSeries(generation int64, pubByID map[string]*Publicatio
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var editionID, id, name, seriesType, positionRaw, source string
 		var ord, hasPosition int
@@ -1136,7 +1136,7 @@ func (s *cacheStore) loadCovers(generation int64, pubByID map[string]*Publicatio
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var editionID, id, path, href, mediaType, source string
 		if err := rows.Scan(&editionID, &id, &path, &href, &mediaType, &source); err != nil {
@@ -1179,21 +1179,21 @@ func (s *cacheStore) loadStringLists(generation int64, pubByID map[string]*Publi
 			var editionID, value string
 			var ord int
 			if err := rows.Scan(&editionID, &ord, &value); err != nil {
-				rows.Close()
+				_ = rows.Close()
 				return err
 			}
 			pub, ok := pubByID[editionID]
 			if !ok {
-				rows.Close()
+				_ = rows.Close()
 				return invalidCache("cached %s row references unknown edition %q", assigner.table, editionID)
 			}
 			assigner.set(pub, value)
 		}
 		if err := rows.Err(); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return err
 		}
-		rows.Close()
+		_ = rows.Close()
 	}
 	return nil
 }
@@ -1204,7 +1204,7 @@ func (s *cacheStore) loadSearchLists(generation int64, pubByID map[string]*Publi
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var editionID, field, value string
 		var ord int
@@ -1242,7 +1242,7 @@ func (s *cacheStore) commitContext(ctx context.Context, data generationData) (in
 	if err != nil {
 		return 0, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 
 	catalogUpdatedSec, catalogUpdatedNsec := timeToSecNsec(data.catalogUpdated)
 	committedSec, committedNsec := timeToSecNsec(data.committed)

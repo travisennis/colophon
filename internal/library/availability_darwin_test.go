@@ -169,7 +169,7 @@ func TestIsPlaceholderDarwinSyntheticSparseAndOrdinary(t *testing.T) {
 		t.Fatalf("create sparse file: %v", err)
 	}
 	if err := f.Truncate(1 << 20); err != nil {
-		f.Close()
+		_ = f.Close()
 		t.Fatalf("truncate sparse file: %v", err)
 	}
 	if err := f.Close(); err != nil {

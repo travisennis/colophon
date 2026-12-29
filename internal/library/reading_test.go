@@ -36,9 +36,9 @@ func TestReadingSnapshotIsolation(t *testing.T) {
 	if l.List()[0].Reading.Dates[0] == "corrupt" {
 		t.Fatal("mutable snapshot")
 	}
-	l.Close()
+	_ = l.Close()
 	plain := open("")
-	defer plain.Close()
+	defer func() { _ = plain.Close() }()
 	if plain.SourceOpens() != 0 || plain.List()[0].Reading != nil || len(plain.ReadingShelves()) != 0 {
 		t.Fatal("reading context persisted")
 	}
@@ -92,7 +92,7 @@ func TestRatingsWithoutHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
+	defer func() { _ = l.Close() }()
 	r := l.List()[0].Reading
 	if !l.HasReading() || len(l.ReadingShelves()) != 0 || r == nil || r.Rating != 3 || r.Status != "" || len(r.Dates) > 0 {
 		t.Fatal("rating implied a completion or opened a disabled source")
@@ -123,11 +123,11 @@ func TestRatingsOnlyDuplicateSourceRejected(t *testing.T) {
 		}
 		for _, p := range l.List() {
 			if p.Reading != nil {
-				l.Close()
+				_ = l.Close()
 				t.Fatalf("invalid ratings produced a reading snapshot for %s: %+v", p.Filename, p.Reading)
 			}
 		}
-		l.Close()
+		_ = l.Close()
 	}
 
 	putFile(t, ratings, "title,author,rating,rated_on\nDune,Frank Herbert,4,1/1/2020\nDune,Brian Herbert,5,1/2/2020\nEmma,Jane Austen,3,1/3/2020\n")
@@ -135,7 +135,7 @@ func TestRatingsOnlyDuplicateSourceRejected(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
+	defer func() { _ = l.Close() }()
 	got := map[string]int{}
 	for _, p := range l.List() {
 		if p.Reading != nil {
@@ -164,7 +164,7 @@ func TestConfirmedSetAsideTakesPrecedence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
+	defer func() { _ = l.Close() }()
 	for _, p := range l.List() {
 		r := p.Reading
 		if r == nil || !r.Stopped || r.PossibleStop || !r.Has(SetAside) || r.Has(Uncertain) {
@@ -220,7 +220,7 @@ func TestReadingSourcesAcceptUppercaseShortlistExtension(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
+	defer func() { _ = l.Close() }()
 	if !l.HasReading() || !slices.Equal(l.ReadingShelves(), []Shelf{Shortlist, Read, SetAside, History}) {
 		t.Fatalf("reading shelves = %v, hasReading = %v", l.ReadingShelves(), l.HasReading())
 	}

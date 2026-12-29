@@ -34,7 +34,7 @@ func openCached(t *testing.T, dir, cacheBase string, clock *testClock, opts ...l
 	if err != nil {
 		t.Fatalf("open library: %v", err)
 	}
-	t.Cleanup(func() { lib.Close() })
+	t.Cleanup(func() { _ = lib.Close() })
 	return lib
 }
 
@@ -51,7 +51,7 @@ func readSource(t *testing.T, lib *library.Library, id string) ([]byte, string) 
 	if err != nil {
 		t.Fatalf("OpenSource(%q): %v", id, err)
 	}
-	defer src.Close()
+	defer func() { _ = src.Close() }()
 	data, err := io.ReadAll(src.File)
 	if err != nil {
 		t.Fatal(err)
@@ -661,7 +661,7 @@ func TestStaleChangedBookPreservesLastGoodAndSafeDownload(t *testing.T) {
 	}
 	if src, err := lib.OpenSource(before.ID); !errors.Is(err, library.ErrUnavailable) {
 		if src != nil {
-			src.Close()
+			_ = src.Close()
 		}
 		t.Fatalf("changed file download err = %v, want ErrUnavailable", err)
 	}
@@ -761,7 +761,7 @@ func TestSecondWriterIsLockedOut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer second.Close()
+	defer func() { _ = second.Close() }()
 }
 
 func TestScopedCacheResetPreservesOtherRootsAndBase(t *testing.T) {
@@ -963,7 +963,7 @@ func TestFailedScanKeepsCommittedTimestamp(t *testing.T) {
 	}
 	clock.set(t1.Add(100 * time.Millisecond))
 	if failed, err := library.Open(dir, library.WithCacheDir(cacheBase), library.WithClock(clock.now)); err == nil {
-		failed.Close()
+		_ = failed.Close()
 		t.Fatal("Open succeeded with a missing library root")
 	}
 	if err := os.Rename(moved, dir); err != nil {
@@ -992,7 +992,7 @@ func TestFailedScanKeepsCommittedTimestamp(t *testing.T) {
 	}
 	clock.set(t1.Add(300 * time.Millisecond))
 	if failed, err := library.Open(dir, library.WithCacheDir(cacheBase), library.WithClock(clock.now)); err == nil {
-		failed.Close()
+		_ = failed.Close()
 		t.Fatal("Open accepted a replaced empty root without confirmation")
 	}
 	if err := os.Remove(dir); err != nil {

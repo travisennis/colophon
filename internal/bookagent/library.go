@@ -74,7 +74,7 @@ func readClassificationOnce(path string, afterRead func()) ([]byte, bool, error)
 	if err != nil {
 		return nil, false, errors.New("cannot open classification file")
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	opened, err := f.Stat()
 	if err != nil || !sameFileSnapshot(before, opened) {
 		return nil, false, errors.New("classification file changed during read")

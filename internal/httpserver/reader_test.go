@@ -188,7 +188,7 @@ func checkChapter(t *testing.T, data []byte, want string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rc.Close()
+	defer func() { _ = rc.Close() }()
 	body, err := io.ReadAll(rc)
 	if err != nil || !bytes.Contains(body, []byte(want)) {
 		t.Fatalf("chapter.xhtml does not contain %q: %v", want, err)

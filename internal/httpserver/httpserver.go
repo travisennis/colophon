@@ -58,7 +58,7 @@ type handler struct {
 
 func handleHealth(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	io.WriteString(w, "ok\n")
+	_, _ = io.WriteString(w, "ok\n")
 }
 
 func writeDocument(w http.ResponseWriter, r *http.Request, contentType string, body []byte) {
@@ -66,7 +66,7 @@ func writeDocument(w http.ResponseWriter, r *http.Request, contentType string, b
 	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	w.WriteHeader(http.StatusOK)
 	if r.Method != http.MethodHead {
-		w.Write(body)
+		_, _ = w.Write(body)
 	}
 }
 
@@ -90,7 +90,7 @@ func (h *handler) handleDownload(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	defer src.Close()
+	defer func() { _ = src.Close() }()
 
 	w.Header().Set("ETag", src.ETag)
 	w.Header().Set("Content-Type", library.EPUBMediaType)

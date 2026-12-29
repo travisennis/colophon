@@ -431,7 +431,7 @@ func TestStaleDownloadReturns503ForAllRequests(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := f.WriteAt(changed, 0); err != nil {
-		f.Close()
+		_ = f.Close()
 		t.Fatal(err)
 	}
 	if err := f.Close(); err != nil {
@@ -549,7 +549,8 @@ func TestFeedOrderingByTitleThenID(t *testing.T) {
 	}
 	// The ZIP bytes determine which spelling has the smaller edition ID.
 	a, b := feed.Entries[1].Title, feed.Entries[2].Title
-	if feed.Entries[0].Title != "alpha" || !((a == "Beta" && b == "beta") || (a == "beta" && b == "Beta")) {
+	validPair := (a == "Beta" && b == "beta") || (a == "beta" && b == "Beta")
+	if feed.Entries[0].Title != "alpha" || !validPair {
 		t.Fatalf("titles = %q, %q, %q", feed.Entries[0].Title, feed.Entries[1].Title, feed.Entries[2].Title)
 	}
 	if feed.Entries[1].ID >= feed.Entries[2].ID {
@@ -563,7 +564,7 @@ func startServer(t *testing.T, dir string) (*httptest.Server, *library.Library) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { lib.Close() })
+	t.Cleanup(func() { _ = lib.Close() })
 	ts := httptest.NewServer(httpserver.New(lib))
 	t.Cleanup(ts.Close)
 	return ts, lib
@@ -595,7 +596,7 @@ func request(t *testing.T, client *http.Client, method, target string, headers m
 		t.Fatal(err)
 	}
 	body, err := io.ReadAll(resp.Body)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if err != nil {
 		t.Fatal(err)
 	}

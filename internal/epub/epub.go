@@ -43,10 +43,6 @@ func Read(r io.ReaderAt, size int64) (Publication, []string, error) {
 // OmittedWarningsMessage marks where warnings were truncated to MaxWarnings.
 const OmittedWarningsMessage = "additional warnings omitted"
 
-// omittedWarningsMessage is kept as an internal alias for package tests and
-// helpers that predate the exported notice.
-const omittedWarningsMessage = OmittedWarningsMessage
-
 // CapWarnings enforces MaxWarnings on a warning list while preserving the
 // first MaxWarnings-1 entries and a visible truncation notice.
 func CapWarnings(warnings []string) []string {

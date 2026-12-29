@@ -159,7 +159,7 @@ func TestCatalogPreconditionsAndCacheControl(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, _ = io.Copy(io.Discard, resp.Body)
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if resp.StatusCode != want {
 			t.Fatalf("%s %q = %d, want %d", name, values, resp.StatusCode, want)
 		}

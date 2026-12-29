@@ -41,7 +41,7 @@ func cleanupLibrary(t *testing.T) *Library {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { l.Close() })
+	t.Cleanup(func() { _ = l.Close() })
 	if !l.images.ready() {
 		t.Fatal("no image directory")
 	}
@@ -286,13 +286,13 @@ func TestSweepSkipsFailedCommit(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	reader, writer := io.Pipe()
-	defer reader.Close()
+	defer func() { _ = reader.Close() }()
 	done := make(chan error, 1)
-	go func() { done <- NewLive().Run(ctx, dir, time.Hour, writer, opt); writer.Close() }()
+	go func() { done <- NewLive().Run(ctx, dir, time.Hour, writer, opt); _ = writer.Close() }()
 	var buf [512]byte
 	n, err := reader.Read(buf[:])
 	cancel()
-	reader.Close()
+	_ = reader.Close()
 	if runErr := <-done; runErr != nil {
 		t.Fatal(runErr)
 	}

@@ -37,7 +37,7 @@ func Open(dir string, opts ...Option) (*Library, error) {
 		return nil, err
 	}
 	if err := l.scan(context.Background(), prev, scanMode{}); err != nil {
-		l.Close()
+		_ = l.Close()
 		return nil, err
 	}
 	overlays := newClassifications(l.config.configFile, l.overlayBaseline)
@@ -70,41 +70,41 @@ func prepareLibrary(dir string, opts ...Option) (*Library, *cachedGeneration, er
 	}
 	rootID, err := rootIdentity(root)
 	if err != nil {
-		root.Close()
+		_ = root.Close()
 		return nil, nil, err
 	}
 	lock, err := acquireCacheLock(paths)
 	if err != nil {
-		root.Close()
+		_ = root.Close()
 		return nil, nil, err
 	}
 	store, err := openCacheStore(paths.dir)
 	if err != nil {
-		lock.Close()
-		root.Close()
+		_ = lock.Close()
+		_ = root.Close()
 		return nil, nil, err
 	}
 	prev, err := store.loadCurrent()
 	if canRebuildCache(err) {
 		// Valid schema but unreadable or inconsistent rows: rebuild from sources.
-		store.Close()
+		_ = store.Close()
 		if clearErr := clearManagedCache(paths.dir); clearErr != nil {
-			lock.Close()
-			root.Close()
+			_ = lock.Close()
+			_ = root.Close()
 			return nil, nil, clearErr
 		}
 		store, err = openCacheStore(paths.dir)
 		if err != nil {
-			lock.Close()
-			root.Close()
+			_ = lock.Close()
+			_ = root.Close()
 			return nil, nil, err
 		}
 		prev, err = store.loadCurrent()
 	}
 	if err != nil && !errors.Is(err, errNoGeneration) {
-		store.Close()
-		lock.Close()
-		root.Close()
+		_ = store.Close()
+		_ = lock.Close()
+		_ = root.Close()
 		return nil, nil, err
 	}
 	if errors.Is(err, errNoGeneration) {
@@ -114,9 +114,9 @@ func prepareLibrary(dir string, opts ...Option) (*Library, *cachedGeneration, er
 	if prev != nil {
 		overlayBaseline, err = store.loadOverlayState()
 		if err != nil {
-			store.Close()
-			lock.Close()
-			root.Close()
+			_ = store.Close()
+			_ = lock.Close()
+			_ = root.Close()
 			return nil, nil, err
 		}
 	}
@@ -629,7 +629,7 @@ func candidateNamesContext(ctx context.Context, root *os.Root) ([]string, error)
 	if err != nil {
 		return nil, err
 	}
-	defer dir.Close()
+	defer func() { _ = dir.Close() }()
 	var names []string
 	for {
 		if err := ctx.Err(); err != nil {
@@ -723,7 +723,7 @@ func inspectCandidateWithHooks(ctx context.Context, root *os.Root, name string, 
 	if err != nil {
 		return candidate{}, nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	info, err := f.Stat()
 	if err != nil {
