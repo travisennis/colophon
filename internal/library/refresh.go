@@ -105,6 +105,7 @@ func (v *Live) RunPrepared(ctx context.Context, prepared *Prepared, interval tim
 	snapshot := func() *Library {
 		return &Library{
 			sourceOpens: new(atomic.Int64),
+			imageWork:   new(imageWorkCounters),
 			root:        owner.root, rootPath: owner.rootPath, rootID: owner.rootID,
 			config: owner.config, cache: owner.cache, images: owner.images,
 		}

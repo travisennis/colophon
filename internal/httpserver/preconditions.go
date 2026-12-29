@@ -7,19 +7,46 @@ import (
 	"time"
 )
 
+type entityTagPrecondition int
+
+const (
+	entityTagPreconditionsPass entityTagPrecondition = iota
+	entityTagPreconditionsNotModified
+	entityTagPreconditionsFailed
+)
+
+// evaluateEntityTagPreconditions evaluates If-Match (strong) before
+// If-None-Match (weak) using strict entity-tag parsing.
+func evaluateEntityTagPreconditions(r *http.Request, etag string) entityTagPrecondition {
+	if hasPrecondition(r.Header.Values("If-Match")) && !entityTagListMatches(r.Header.Values("If-Match"), etag, true) {
+		return entityTagPreconditionsFailed
+	}
+	if hasPrecondition(r.Header.Values("If-None-Match")) && entityTagListMatches(r.Header.Values("If-None-Match"), etag, false) {
+		return entityTagPreconditionsNotModified
+	}
+	return entityTagPreconditionsPass
+}
+
+// writeEntityTagPreconditions writes a 412 or 304 response for the evaluated
+// precondition and reports whether content serving should continue.
+func writeEntityTagPreconditions(w http.ResponseWriter, condition entityTagPrecondition) bool {
+	switch condition {
+	case entityTagPreconditionsFailed:
+		http.Error(w, "precondition failed", http.StatusPreconditionFailed)
+		return false
+	case entityTagPreconditionsNotModified:
+		w.WriteHeader(http.StatusNotModified)
+		return false
+	default:
+		return true
+	}
+}
+
 // checkEntityTagPreconditions evaluates If-Match (strong) before If-None-Match
 // (weak) using strict entity-tag parsing. It writes 412 or 304 and returns
 // false when a precondition decides the response; otherwise it returns true.
 func checkEntityTagPreconditions(w http.ResponseWriter, r *http.Request, etag string) bool {
-	if hasPrecondition(r.Header.Values("If-Match")) && !entityTagListMatches(r.Header.Values("If-Match"), etag, true) {
-		http.Error(w, "precondition failed", http.StatusPreconditionFailed)
-		return false
-	}
-	if hasPrecondition(r.Header.Values("If-None-Match")) && entityTagListMatches(r.Header.Values("If-None-Match"), etag, false) {
-		w.WriteHeader(http.StatusNotModified)
-		return false
-	}
-	return true
+	return writeEntityTagPreconditions(w, evaluateEntityTagPreconditions(r, etag))
 }
 
 // serveConditionalContent applies strict ETag preconditions before delegating

@@ -80,6 +80,11 @@ type Warning struct {
 	Message string
 }
 
+type imageWorkCounters struct {
+	decodes atomic.Int64
+	renders atomic.Int64
+}
+
 // Library is an immutable snapshot of the EPUBs in one root directory.
 type Library struct {
 	root            *os.Root
@@ -97,6 +102,7 @@ type Library struct {
 	lock            *cacheLock
 	config          openConfig
 	sourceOpens     *atomic.Int64
+	imageWork       *imageWorkCounters
 	readingShelves  []Shelf
 	hasReading      bool
 	classified      bool
@@ -308,17 +314,12 @@ func (l *Library) OpenSource(id string) (*Source, error) {
 	if !ok {
 		return nil, ErrNotFound
 	}
-	if l.books[i].pub.Stale || !l.rootAvailable() {
+	if l.books[i].pub.Stale {
 		return nil, ErrUnavailable
 	}
 	src := l.books[i].source
-
-	lstat, err := l.root.Lstat(src.name)
-	if err != nil {
-		return nil, ErrUnavailable
-	}
-	if !sourceMatches(src, lstat) {
-		return nil, ErrUnavailable
+	if err := l.checkSourceMetadata(src); err != nil {
+		return nil, err
 	}
 
 	l.sourceOpens.Add(1)
@@ -350,6 +351,17 @@ func (l *Library) OpenSource(id string) (*Source, error) {
 		ModTime: src.modTime,
 		ETag:    `"` + hex.EncodeToString(src.digest[:]) + `"`,
 	}, nil
+}
+
+func (l *Library) checkSourceMetadata(src sourceRef) error {
+	if !l.rootAvailable() {
+		return ErrUnavailable
+	}
+	lstat, err := l.root.Lstat(src.name)
+	if err != nil || !sourceMatches(src, lstat) {
+		return ErrUnavailable
+	}
+	return nil
 }
 
 func sourceMatches(src sourceRef, info os.FileInfo) bool {

@@ -123,6 +123,7 @@ func prepareLibrary(dir string, opts ...Option) (*Library, *cachedGeneration, er
 
 	l := &Library{
 		sourceOpens: new(atomic.Int64),
+		imageWork:   new(imageWorkCounters),
 		root:        root, rootPath: paths.root, rootID: rootID,
 
 		cache:           store,

@@ -137,19 +137,94 @@ func imageHandler(kind library.ImageKind) func(*handler, http.ResponseWriter, *h
 	return func(h *handler, w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		defer cancel()
-		data, tag, err := h.lib.Image(ctx, r.PathValue("id"), kind)
-		if errors.Is(err, library.ErrNotFound) {
-			http.NotFound(w, r)
-			return
-		}
+		id := r.PathValue("id")
+		info, err := h.lib.ImageInfo(ctx, id, kind)
 		if err != nil {
-			w.Header().Set("Retry-After", "5")
-			http.Error(w, "image unavailable", http.StatusServiceUnavailable)
+			writeImageError(w, r, err)
 			return
 		}
-		w.Header().Set("Content-Type", "image/jpeg")
-		w.Header().Set("Cache-Control", "private, no-cache")
-		w.Header().Set("ETag", tag)
+		decision := evaluateEntityTagPreconditions(r, info.ETag)
+		if r.Method == http.MethodHead || decision != entityTagPreconditionsPass {
+			if !info.Cached {
+				if _, err := h.lib.ValidateImage(ctx, id, kind); err != nil {
+					writeImageError(w, r, err)
+					return
+				}
+			}
+			setImageHeaders(w, info.ETag)
+			if !writeEntityTagPreconditions(w, decision) {
+				return
+			}
+			if r.Method == http.MethodHead {
+				if info.Cached {
+					serveConditionalContent(w, r, "", time.Time{}, &sizedReadSeeker{size: info.Size}, info.ETag)
+				} else {
+					w.WriteHeader(http.StatusOK)
+				}
+			}
+			return
+		}
+		data, tag, err := h.lib.Image(ctx, id, kind)
+		if err != nil {
+			writeImageError(w, r, err)
+			return
+		}
+		setImageHeaders(w, tag)
 		serveConditionalContent(w, r, "", time.Time{}, bytes.NewReader(data), tag)
 	}
+}
+
+func writeImageError(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, library.ErrNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Retry-After", "5")
+	http.Error(w, "image unavailable", http.StatusServiceUnavailable)
+}
+
+func setImageHeaders(w http.ResponseWriter, tag string) {
+	w.Header().Set("Content-Type", "image/jpeg")
+	w.Header().Set("Cache-Control", "private, no-cache")
+	w.Header().Set("ETag", tag)
+}
+
+// sizedReadSeeker provides a zero-filled stream of known length so HEAD can
+// delegate header and range calculation to ServeContent without reading a
+// cached JPEG.
+type sizedReadSeeker struct {
+	size   int64
+	offset int64
+}
+
+func (s *sizedReadSeeker) Read(p []byte) (int, error) {
+	if s.offset >= s.size {
+		return 0, io.EOF
+	}
+	n := int64(len(p))
+	if remaining := s.size - s.offset; n > remaining {
+		n = remaining
+	}
+	clear(p[:n])
+	s.offset += n
+	return int(n), nil
+}
+
+func (s *sizedReadSeeker) Seek(offset int64, whence int) (int64, error) {
+	var next int64
+	switch whence {
+	case io.SeekStart:
+		next = offset
+	case io.SeekCurrent:
+		next = s.offset + offset
+	case io.SeekEnd:
+		next = s.size + offset
+	default:
+		return 0, errors.New("invalid seek whence")
+	}
+	if next < 0 {
+		return 0, errors.New("negative seek position")
+	}
+	s.offset = next
+	return next, nil
 }
