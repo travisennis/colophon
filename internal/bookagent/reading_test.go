@@ -2,6 +2,7 @@ package bookagent
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -139,6 +140,46 @@ func TestEventIndexCandidatesMatchBruteForce(t *testing.T) {
 				t.Errorf("work %d event %d: brute force match=%v, indexed candidate=%v", wi, ei, matched, found[ei])
 			}
 		}
+	}
+}
+
+func TestEventIndexCandidatesFastPaths(t *testing.T) {
+	const sharedISBN = "9780441172719"
+	single := NewEventIndex([]Event{
+		{Work: NewIdentity(nil, nil, []string{sharedISBN})},
+		{Work: NewIdentity(nil, nil, []string{sharedISBN})},
+	})
+	work := NewIdentity(nil, nil, []string{sharedISBN})
+	if got := single.Candidates(work, Aliases{}); !slices.Equal(got, []int{0, 1}) {
+		t.Fatalf("single-bucket candidates = %v, want [0 1]", got)
+	}
+	if got := NewEventIndex(nil).Candidates(work, Aliases{}); got != nil {
+		t.Fatalf("empty-index candidates = %v, want nil", got)
+	}
+	if got := single.Candidates(Identity{}, Aliases{}); got != nil {
+		t.Fatalf("empty-work candidates = %v, want nil", got)
+	}
+
+	deduped := NewEventIndex([]Event{
+		{Work: NewIdentity([]string{"Dune"}, nil, nil)},
+		{Work: NewIdentity([]string{"Dune"}, nil, nil)},
+	})
+	if got := deduped.Candidates(NewIdentity([]string{"Dune"}, nil, nil), Aliases{}); !slices.Equal(got, []int{0, 1}) {
+		t.Fatalf("deduplicated candidates = %v, want [0 1]", got)
+	}
+
+	aliases, err := ParseAliases([]byte(`[
+		{"evidence":"Reviewed","reviewed_on":"2026-12-24",
+		 "left":{"title":"Old Title","author":"Old Author"},
+		 "right":{"title":"New Title","author":"New Author"}}
+	]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliasIndex := NewEventIndex([]Event{{Work: NewIdentity([]string{"Old Title"}, []string{"Old Author"}, nil)}})
+	aliasWork := NewIdentity([]string{"New Title"}, []string{"New Author"}, nil)
+	if got := aliasIndex.Candidates(aliasWork, aliases); !slices.Equal(got, []int{0}) {
+		t.Fatalf("alias-only candidates = %v, want [0]", got)
 	}
 }
 

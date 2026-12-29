@@ -73,16 +73,32 @@ func NewEventIndex(events []Event) EventIndex {
 // Candidates returns sorted event positions that can match work under Match.
 // Callers still need to confirm each returned event with Match.
 func (index EventIndex) Candidates(work Identity, aliases Aliases) []int {
+	if len(work.isbns)+len(work.titleKeys)+len(work.looseTitleKeys) == 0 {
+		return nil
+	}
+	if len(index.byISBN)+len(index.byTitle)+len(index.byLooseTitle)+len(index.byEndpoint) == 0 {
+		return nil
+	}
+
 	var positions []int
-	seen := make(map[int]struct{})
+	bucketCount := 0
 	add := func(bucket []int) {
-		for _, position := range bucket {
-			if _, ok := seen[position]; ok {
-				continue
-			}
-			seen[position] = struct{}{}
-			positions = append(positions, position)
+		if len(bucket) == 0 {
+			return
 		}
+		switch bucketCount {
+		case 0:
+			// The sole bucket is already sorted and deduplicated.
+			positions = bucket
+		case 1:
+			combined := make([]int, 0, len(positions)+len(bucket))
+			combined = append(combined, positions...)
+			combined = append(combined, bucket...)
+			positions = combined
+		default:
+			positions = append(positions, bucket...)
+		}
+		bucketCount++
 	}
 	for key := range work.isbns {
 		add(index.byISBN[key])
@@ -93,12 +109,17 @@ func (index EventIndex) Candidates(work Identity, aliases Aliases) []int {
 	for key := range work.looseTitleKeys {
 		add(index.byLooseTitle[key])
 	}
-	aliases.visitNeighbors(work, func(endpoint identityKey) bool {
-		add(index.byEndpoint[endpoint])
-		return false
-	})
+	if len(index.byEndpoint) > 0 && aliases.count > 0 {
+		aliases.visitNeighbors(work, func(endpoint identityKey) bool {
+			add(index.byEndpoint[endpoint])
+			return false
+		})
+	}
+	if bucketCount <= 1 {
+		return positions
+	}
 	slices.Sort(positions)
-	return positions
+	return slices.Compact(positions)
 }
 
 func (r *Records) Parse(kind string, data []byte) error {
