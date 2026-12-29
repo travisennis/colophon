@@ -1,7 +1,6 @@
 package epub
 
 import (
-	"archive/zip"
 	"bytes"
 	"encoding/xml"
 	"errors"
@@ -37,43 +36,51 @@ var htmlVoidElements = []string{
 // unsupported or oversized images. Errors may wrap internal detail.
 // CoverData checks the image header before any full raster allocation.
 func CoverData(r io.ReaderAt, size int64, cover Cover) ([]byte, error) {
-	if err := checkArchiveEntryLimit(r, size); err != nil {
-		return nil, coverError(err)
-	}
-	z, err := zip.NewReader(r, size)
+	archive, err := openArchive(r, size)
 	if err != nil {
 		return nil, coverError(err)
 	}
-	if len(z.File) > MaxArchiveEntries {
-		return nil, coverError(fmt.Errorf("archive has %d entries (limit %d)", len(z.File), MaxArchiveEntries))
+	return archive.CoverData(cover)
+}
+
+// CoverData returns the cover image bytes from the parsed archive. Its limits
+// and error contract match CoverData.
+func (a *Archive) CoverData(cover Cover) ([]byte, error) {
+	data, err := a.coverData(cover)
+	if err != nil {
+		return nil, coverError(err)
 	}
+	return data, nil
+}
+
+func (a *Archive) coverData(cover Cover) ([]byte, error) {
 	name := cover.Path
 	if coverIsDocument(cover) {
-		doc, err := readEntry(z, name)
+		doc, err := a.readEntry(name)
 		if err != nil {
-			return nil, coverError(err)
+			return nil, err
 		}
 		name, err = coverImagePath(doc, path.Dir(name))
 		if err != nil {
-			return nil, coverError(err)
+			return nil, err
 		}
 	}
-	data, err := readResource(z, name, maxCoverBytes)
+	data, err := a.readResource(name, maxCoverBytes)
 	if err != nil {
-		return nil, coverError(err)
+		return nil, err
 	}
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
-		return nil, coverError(err)
+		return nil, err
 	}
 	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > maxCoverEdge || cfg.Height > maxCoverEdge || cfg.Width*cfg.Height > maxCoverPixels {
-		return nil, coverError(errors.New("cover dimensions exceed limits"))
+		return nil, errors.New("cover dimensions exceed limits")
 	}
 	switch format {
 	case "jpeg", "png", "gif", "webp":
 		return data, nil
 	}
-	return nil, coverError(fmt.Errorf("unsupported cover image format %q", format))
+	return nil, fmt.Errorf("unsupported cover image format %q", format)
 }
 
 // coverError guarantees the CoverData error contract while retaining internal

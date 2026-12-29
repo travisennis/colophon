@@ -323,7 +323,7 @@ func TestCoverDataFailuresWrapErrCover(t *testing.T) {
 	}
 }
 
-func testCoverPNG(t *testing.T) []byte {
+func testCoverPNG(t testing.TB) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, image.NewGray(image.Rect(0, 0, 2, 3))); err != nil {

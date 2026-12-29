@@ -751,7 +751,11 @@ func inspectCandidateWithHooks(ctx context.Context, root *os.Root, name string, 
 	if err := ctx.Err(); err != nil {
 		return candidate{}, nil, err
 	}
-	pub, warnings, err := epub.Read(f, size)
+	archive, err := epub.OpenArchive(f, size)
+	if err != nil {
+		return candidate{}, nil, err
+	}
+	pub, warnings, err := archive.Read()
 	if err != nil {
 		return candidate{}, nil, err
 	}
@@ -765,7 +769,7 @@ func inspectCandidateWithHooks(ctx context.Context, root *os.Root, name string, 
 		if onCoverAttempt != nil {
 			onCoverAttempt()
 		}
-		if _, err := epub.CoverData(f, size, candidate); err == nil {
+		if _, err := archive.CoverData(candidate); err == nil {
 			selected := candidate
 			pub.Cover = &selected
 			break
