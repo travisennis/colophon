@@ -136,14 +136,7 @@ func (w *warningSet) addf(format string, args ...any) {
 }
 
 func (w *warningSet) list() []string {
-	if !w.dropped {
-		return w.messages
-	}
-	if MaxWarnings <= 1 {
-		return []string{omittedWarningsMessage}
-	}
-	w.messages[MaxWarnings-1] = omittedWarningsMessage
-	return w.messages[:MaxWarnings]
+	return capWarnings(w.messages, w.dropped)
 }
 
 func parsePackage(data []byte, packagePath string) (Publication, []string, error) {

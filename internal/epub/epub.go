@@ -66,20 +66,46 @@ func Read(r io.ReaderAt, size int64) (Publication, []string, error) {
 	return pub, limitWarnings(warnings), nil
 }
 
-const omittedWarningsMessage = "additional warnings omitted"
+// OmittedWarningsMessage marks where warnings were truncated to MaxWarnings.
+const OmittedWarningsMessage = "additional warnings omitted"
 
-// limitWarnings enforces MaxWarnings on a merged warning list while preserving
-// a visible indication that warnings were dropped.
+// omittedWarningsMessage is kept as an internal alias for package tests and
+// helpers that predate the exported notice.
+const omittedWarningsMessage = OmittedWarningsMessage
+
+// CapWarnings enforces MaxWarnings on a warning list while preserving the
+// first MaxWarnings-1 entries and a visible truncation notice.
+func CapWarnings(warnings []string) []string {
+	return capWarnings(warnings, len(warnings) > MaxWarnings)
+}
+
+// limitWarnings is the internal entry point used by Read.
 func limitWarnings(warnings []string) []string {
-	if len(warnings) <= MaxWarnings {
+	return CapWarnings(warnings)
+}
+
+// capWarnings applies the package warning cap. dropped indicates that a
+// producer already stopped collecting warnings at the limit.
+func capWarnings(warnings []string, dropped bool) []string {
+	return capWarningsAt(warnings, MaxWarnings, dropped)
+}
+
+// capWarningsAt enforces limit while preserving the same truncation policy for
+// warning producers and merged lists, including limits of zero or one.
+func capWarningsAt(warnings []string, limit int, dropped bool) []string {
+	if !dropped && len(warnings) <= limit {
 		return warnings
 	}
-	if MaxWarnings <= 1 {
-		return []string{omittedWarningsMessage}
+	if limit <= 1 {
+		return []string{OmittedWarningsMessage}
 	}
-	limited := make([]string, 0, MaxWarnings)
-	limited = append(limited, warnings[:MaxWarnings-1]...)
-	limited = append(limited, omittedWarningsMessage)
+	keep := len(warnings)
+	if keep > limit-1 {
+		keep = limit - 1
+	}
+	limited := make([]string, 0, keep+1)
+	limited = append(limited, warnings[:keep]...)
+	limited = append(limited, OmittedWarningsMessage)
 	return limited
 }
 
