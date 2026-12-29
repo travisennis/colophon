@@ -18,10 +18,10 @@ const (
 // evaluateEntityTagPreconditions evaluates If-Match (strong) before
 // If-None-Match (weak) using strict entity-tag parsing.
 func evaluateEntityTagPreconditions(r *http.Request, etag string) entityTagPrecondition {
-	if hasPrecondition(r.Header.Values("If-Match")) && !entityTagListMatches(r.Header.Values("If-Match"), etag, true) {
+	if state := evaluateEntityTagList(r.Header.Values("If-Match"), etag, true); state == entityTagListNoMatch || state == entityTagListMalformed {
 		return entityTagPreconditionsFailed
 	}
-	if hasPrecondition(r.Header.Values("If-None-Match")) && entityTagListMatches(r.Header.Values("If-None-Match"), etag, false) {
+	if evaluateEntityTagList(r.Header.Values("If-None-Match"), etag, false) == entityTagListMatch {
 		return entityTagPreconditionsNotModified
 	}
 	return entityTagPreconditionsPass
@@ -61,46 +61,49 @@ func serveConditionalContent(w http.ResponseWriter, r *http.Request, name string
 	http.ServeContent(w, r, name, modtime, content)
 }
 
-func hasPrecondition(values []string) bool {
+type entityTagListState uint8
+
+const (
+	entityTagListAbsent entityTagListState = iota
+	entityTagListMalformed
+	entityTagListNoMatch
+	entityTagListMatch
+)
+
+// evaluateEntityTagList evaluates one If-Match (strong comparison) or
+// If-None-Match (weak comparison) header against current. It returns absent
+// for missing or whitespace-only values, and treats malformed lists as
+// non-matching while keeping them distinct from absent values.
+func evaluateEntityTagList(values []string, current string, strong bool) entityTagListState {
+	if len(values) == 0 {
+		return entityTagListAbsent
+	}
+	if len(values) == 1 {
+		if strings.TrimSpace(values[0]) == "" {
+			return entityTagListAbsent
+		}
+		return matchEntityTagList(values[0], current, strong)
+	}
+	present := false
 	for _, value := range values {
 		if strings.TrimSpace(value) != "" {
-			return true
+			present = true
+			break
 		}
 	}
-	return false
+	if !present {
+		return entityTagListAbsent
+	}
+	return matchEntityTagList(strings.Join(values, ","), current, strong)
 }
 
-// entityTagListMatches evaluates If-Match (strong comparison) or
-// If-None-Match (weak comparison) against current, accepting a lone wildcard.
-// Malformed lists never match.
-func entityTagListMatches(values []string, current string, strong bool) bool {
-	tags, wildcard, ok := parseEntityTagList(values)
-	if !ok {
-		return false
-	}
-	if wildcard {
-		return true
-	}
-	for _, tag := range tags {
-		if strong {
-			if entityTagStrongMatch(tag, current) {
-				return true
-			}
-		} else if entityTagWeakMatch(tag, current) {
-			return true
-		}
-	}
-	return false
-}
-
-// parseEntityTagList strictly parses If-Match and If-None-Match field values.
-// A wildcard must stand alone; otherwise every entity tag must be complete and
-// comma-separated without trailing junk. Empty list elements are tolerated.
-func parseEntityTagList(values []string) (tags []string, wildcard, ok bool) {
-	s := strings.Join(values, ",")
+// matchEntityTagList evaluates a present field-value list. A lone wildcard
+// matches; malformed lists never match.
+func matchEntityTagList(s, current string, strong bool) entityTagListState {
 	if strings.Trim(s, " \t") == "*" {
-		return nil, true, true
+		return entityTagListMatch
 	}
+	matched := false
 	for s != "" {
 		s = strings.TrimLeft(s, " \t")
 		if s == "" {
@@ -111,23 +114,32 @@ func parseEntityTagList(values []string) (tags []string, wildcard, ok bool) {
 			continue
 		}
 		if s[0] == '*' {
-			return nil, false, false
+			return entityTagListMalformed
 		}
 		tag, rest, valid := scanEntityTag(s)
 		if !valid {
-			return nil, false, false
+			return entityTagListMalformed
 		}
-		tags = append(tags, tag)
+		if strong {
+			if entityTagStrongMatch(tag, current) {
+				matched = true
+			}
+		} else if entityTagWeakMatch(tag, current) {
+			matched = true
+		}
 		s = strings.TrimLeft(rest, " \t")
 		if s == "" {
 			break
 		}
 		if s[0] != ',' {
-			return nil, false, false
+			return entityTagListMalformed
 		}
 		s = s[1:]
 	}
-	return tags, false, true
+	if matched {
+		return entityTagListMatch
+	}
+	return entityTagListNoMatch
 }
 
 func scanEntityTag(s string) (tag, rest string, ok bool) {
