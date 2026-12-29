@@ -772,7 +772,7 @@ func inspectCandidateWithHooks(ctx context.Context, root *os.Root, name string, 
 		}
 	}
 	if len(candidates) > 0 && pub.Cover == nil {
-		warnings = append(warnings, "invalid, unsupported or oversized cover")
+		warnings = epub.CapWarnings(append(warnings, "invalid, unsupported or oversized cover"))
 	}
 	pub.CoverCandidates = nil
 	after, err := f.Stat()
@@ -793,7 +793,7 @@ func inspectCandidateWithHooks(ctx context.Context, root *os.Root, name string, 
 	if pub.Title == "" {
 		titleFallback = true
 		pub.Title = fallbackTitle(name)
-		warnings = append(warnings, "missing title; using filename")
+		warnings = epub.CapWarnings(append(warnings, "missing title; using filename"))
 	}
 	src := sourceRef{
 		name:        name,
