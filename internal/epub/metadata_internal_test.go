@@ -1,6 +1,7 @@
 package epub
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -99,6 +100,21 @@ func TestPlainText(t *testing.T) {
 				t.Fatalf("plainText(%q) = %q, want %q", tc.in, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestTitleDisplayOrderUsesEffectivePositions(t *testing.T) {
+	titles := []Title{
+		{Text: "sequenced two", DisplaySeq: 2},
+		{Text: "unsequenced second title"},
+		{Text: "sequenced one", DisplaySeq: 1},
+		{Text: "unsequenced fourth title"},
+		{Text: "sequenced two again", DisplaySeq: 2},
+	}
+	got := titleDisplayOrder(titles)
+	want := []int{2, 0, 1, 4, 3}
+	if !slices.Equal(got, want) {
+		t.Fatalf("titleDisplayOrder = %v, want %v", got, want)
 	}
 }
 

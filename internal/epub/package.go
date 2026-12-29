@@ -1,6 +1,7 @@
 package epub
 
 import (
+	"cmp"
 	"encoding/xml"
 	"fmt"
 	"io"
@@ -1006,8 +1007,9 @@ func mediaTypeForPath(p string) string {
 
 // displayTitle joins only explicitly labeled subtitles compatible with the
 // selected main title. Subtitles are paired with the main title that precedes
-// them in display order, using explicit display sequences before document
-// order. Keep translations and other variants in Titles.
+// them in display order, using explicit display sequences with document
+// position as the fallback and tie-breaker. Keep translations and other
+// variants in Titles.
 func displayTitle(mainIndex int, titles []Title, language string) string {
 	if mainIndex < 0 || mainIndex >= len(titles) {
 		return ""
@@ -1044,28 +1046,25 @@ func displayTitle(mainIndex int, titles []Title, language string) string {
 	return strings.Join(parts, ": ")
 }
 
-// titleDisplayOrder returns title indices ordered by explicit display sequence
-// before document order. Titles without a sequence retain document order among
-// themselves and follow explicitly sequenced titles.
+// titleDisplayOrder returns title indices ordered by effective display position:
+// the explicit display sequence when present, or the one-based document
+// position otherwise. Document position breaks ties, producing a total order.
 func titleDisplayOrder(titles []Title) []int {
 	order := make([]int, len(titles))
 	for i := range order {
 		order[i] = i
 	}
-	slices.SortStableFunc(order, func(a, b int) int {
-		left, right := titles[a].DisplaySeq, titles[b].DisplaySeq
-		switch {
-		case left > 0 && right == 0:
-			return -1
-		case left == 0 && right > 0:
-			return 1
-		case left < right:
-			return -1
-		case left > right:
-			return 1
-		default:
-			return 0
+	effectivePosition := func(index int) int {
+		if seq := titles[index].DisplaySeq; seq > 0 {
+			return seq
 		}
+		return index + 1
+	}
+	slices.SortStableFunc(order, func(a, b int) int {
+		if c := cmp.Compare(effectivePosition(a), effectivePosition(b)); c != 0 {
+			return c
+		}
+		return cmp.Compare(a, b)
 	})
 	return order
 }

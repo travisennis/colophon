@@ -317,6 +317,61 @@ func TestSubtitlePairingByDisplaySequence(t *testing.T) {
 		}
 	})
 
+	t.Run("unsequenced main pairs with sequenced subtitle", func(t *testing.T) {
+		pub, warnings := readBook(t, epubtest.Book{
+			Language: "en",
+			Titles: []epubtest.TitleSpec{
+				{ID: "main", Text: "Main Title", Type: "main", Language: "en"},
+				{ID: "sub", Text: "Subtitle", Type: "subtitle", Language: "en", DisplaySeq: 2},
+			},
+		})
+		if len(warnings) != 0 {
+			t.Fatalf("warnings = %v", warnings)
+		}
+		if pub.Title != "Main Title: Subtitle" {
+			t.Fatalf("title = %q", pub.Title)
+		}
+	})
+
+	t.Run("unsequenced subtitle stays with the first main title", func(t *testing.T) {
+		pub, warnings := readBook(t, epubtest.Book{
+			Language: "en",
+			Titles: []epubtest.TitleSpec{
+				{ID: "main-a", Text: "Main A", Type: "main", Language: "en", DisplaySeq: 1},
+				{ID: "sub-a", Text: "Sub A", Type: "subtitle", Language: "en"},
+				{ID: "main-b", Text: "Main B", Type: "main", Language: "en", DisplaySeq: 2},
+			},
+		})
+		if len(warnings) != 0 {
+			t.Fatalf("warnings = %v", warnings)
+		}
+		if pub.Title != "Main A: Sub A" {
+			t.Fatalf("title = %q", pub.Title)
+		}
+		if strings.Contains(pub.Title, "Main B") {
+			t.Fatalf("title concatenated another main title's subtitle: %q", pub.Title)
+		}
+	})
+
+	t.Run("all unsequenced titles retain document order", func(t *testing.T) {
+		pub, warnings := readBook(t, epubtest.Book{
+			Language: "en",
+			Titles: []epubtest.TitleSpec{
+				{Text: "Book A", Type: "main", Language: "en"},
+				{Text: "Sub A1", Type: "subtitle", Language: "en"},
+				{Text: "Sub A2", Type: "subtitle", Language: "en"},
+				{Text: "Book B", Type: "main", Language: "en"},
+				{Text: "Sub B", Type: "subtitle", Language: "en"},
+			},
+		})
+		if len(warnings) != 0 {
+			t.Fatalf("warnings = %v", warnings)
+		}
+		if pub.Title != "Book A: Sub A1: Sub A2" {
+			t.Fatalf("title = %q", pub.Title)
+		}
+	})
+
 	t.Run("multiple subtitles stay with their main title", func(t *testing.T) {
 		pub, warnings := readBook(t, epubtest.Book{
 			Language: "en",

@@ -202,7 +202,7 @@ After the first scan, a new edition gets the time Colophon discovers it, even if
 
 At startup the server resolves `META-INF/container.xml`, reads the declared package document and manifest relative to it, and builds an immutable snapshot with title, creators, public edition ID, modification time and a verified source reference. EPUB 3 refinements, EPUB 2 legacy attributes and legacy `<dc-metadata>`/`<x-metadata>` wrappers are preserved separately from derived display values:
 
-- ordered titles keep main, subtitle, alternate-script, language, file-as and display-sequence values; display pairs compatible explicitly labeled subtitles with the selected main title using display sequence before document order, never attaching another main title's subtitle. Search includes every variant, including translations;
+- ordered titles keep main, subtitle, alternate-script, language, file-as and display-sequence values; display pairs compatible explicitly labeled subtitles with the selected main title using each title's display sequence when present and document position otherwise, with document position breaking ties, never attaching another main title's subtitle. Search includes every variant, including translations;
 - creators and contributors stay separate with roles, sort names and alternate scripts; a translator remains a contributor;
 - all identifiers retain schemes, the package primary identifier and work references, distinct from Colophon's opaque edition ID;
 - dates retain original text and year, month, day or full-timestamp precision, while package modification and filesystem modification remain separate fields;

@@ -44,7 +44,7 @@ Follow [EPUB 3.3](https://www.w3.org/TR/epub-33/) and handle EPUB 2 legacy metad
 
 | Field | Interpretation |
 | --- | --- |
-| Titles | Keep main, subtitle, alternate titles, language, file-as and display sequence. Use explicit refinements before document order, and pair subtitles with the selected main title rather than collecting subtitles from another main title. Search all variants. Never concatenate translations blindly. |
+| Titles | Keep main, subtitle, alternate titles, language, file-as and display sequence. Use each title's display sequence when present and document position otherwise, with document position breaking ties, and pair subtitles with the selected main title rather than collecting subtitles from another main title. Search all variants. Never concatenate translations blindly. |
 | People | Keep creators and contributors separately, including roles, sort names and refinements. Index each person. A translator remains a translator. |
 | Dates | Preserve original text and year, month or day precision. For book-agent, dc:date means first publication, including its omnibus convention. For arbitrary EPUBs label it publication date. Keep package modification, observed addition, filesystem change and indexing time separate. |
 | Identifiers | Retain all identifiers, schemes, primary package identifier and work references. Distinguish edition from work. Never merge books solely by title or ISBN. |
