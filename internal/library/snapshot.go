@@ -40,7 +40,7 @@ func Open(dir string, opts ...Option) (*Library, error) {
 		l.Close()
 		return nil, err
 	}
-	overlays := classifications{configFile: l.config.configFile}
+	overlays := newClassifications(l.config.configFile, l.overlayBaseline)
 	overlays.poll(true, io.Discard)
 	return overlays.apply(l, nil, io.Discard), nil
 }
@@ -110,15 +110,26 @@ func prepareLibrary(dir string, opts ...Option) (*Library, *cachedGeneration, er
 	if errors.Is(err, errNoGeneration) {
 		prev = nil
 	}
+	var overlayBaseline *overlayState
+	if prev != nil {
+		overlayBaseline, err = store.loadOverlayState()
+		if err != nil {
+			store.Close()
+			lock.Close()
+			root.Close()
+			return nil, nil, err
+		}
+	}
 
 	l := &Library{
 		sourceOpens: new(atomic.Int64),
 		root:        root, rootPath: paths.root, rootID: rootID,
 
-		cache:  store,
-		images: newImageCache(paths.dir),
-		lock:   lock,
-		config: cfg,
+		cache:           store,
+		images:          newImageCache(paths.dir),
+		lock:            lock,
+		config:          cfg,
+		overlayBaseline: overlayBaseline,
 	}
 	return l, prev, nil
 }

@@ -24,6 +24,21 @@ func WithConfigFile(path string) Option {
 	return func(c *openConfig) { c.configFile = path }
 }
 
+// overlayState is the private cache metadata needed to preserve the visible
+// overlay projection's timestamps across warm starts. It never contains
+// classification rows or reading records; those remain sourced from live files.
+type overlayState struct {
+	Generation     int64
+	Digest         [32]byte
+	CatalogUpdated time.Time
+	Books          map[string]overlayBookState
+}
+
+type overlayBookState struct {
+	Digest  [32]byte
+	Updated time.Time
+}
+
 type classifications struct {
 	reading          readingSource
 	configFile, path string
@@ -31,6 +46,12 @@ type classifications struct {
 	accepted         os.FileInfo
 	candidate        [32]byte
 	lastError        string
+	baseline, saved  *overlayState
+	metadataDeferred bool
+}
+
+func newClassifications(configFile string, baseline *overlayState) classifications {
+	return classifications{configFile: configFile, baseline: baseline, saved: baseline}
 }
 
 // Read two identical copies on successive polls before accepting edits.
@@ -137,14 +158,28 @@ func (s *classifications) apply(base, previous *Library, out io.Writer) *Library
 	}
 	view.overlayDigest = visibleClassificationDigest(view.books)
 	s.reading.apply(&view)
-	overlayChanged := previous != nil && previous.overlayDigest != view.overlayDigest
-	changed := previous == nil || overlayChanged || previous.generation != base.generation
+
+	var baseline overlayState
+	hasBaseline := false
+	if previous != nil {
+		baseline = overlayState{
+			Generation:     previous.generation,
+			Digest:         previous.overlayDigest,
+			CatalogUpdated: previous.catalogUpdated,
+		}
+		hasBaseline = true
+	} else if s.baseline != nil {
+		baseline = *s.baseline
+		hasBaseline = true
+	}
+	overlayChanged := hasBaseline && baseline.Digest != view.overlayDigest
+	changed := !hasBaseline || overlayChanged || baseline.Generation != base.generation
 
 	// Overlay freshness follows the scan clock, never classification or reading
 	// source timestamps. Only a visible projection change advances it.
 	when := base.catalogUpdated
-	if previous != nil && previous.catalogUpdated.After(when) {
-		when = previous.catalogUpdated
+	if hasBaseline && baseline.CatalogUpdated.After(when) {
+		when = baseline.CatalogUpdated
 	}
 	if overlayChanged {
 		var now time.Time
@@ -153,8 +188,8 @@ func (s *classifications) apply(base, previous *Library, out io.Writer) *Library
 		}
 		when = nextChangeTime(when, now)
 	}
-	if previous != nil && changed && !when.After(previous.catalogUpdated) {
-		when = previous.catalogUpdated.Add(time.Nanosecond)
+	if hasBaseline && changed && !when.After(baseline.CatalogUpdated) {
+		when = baseline.CatalogUpdated.Add(time.Nanosecond)
 	}
 	view.catalogUpdated = when
 
@@ -170,16 +205,75 @@ func (s *classifications) apply(base, previous *Library, out io.Writer) *Library
 				}
 				continue
 			}
+		} else if s.baseline != nil {
+			digest := overlayBookDigest(p)
+			if prior, ok := s.baseline.Books[p.ID]; ok {
+				if prior.Digest == digest {
+					if prior.Updated.After(p.Updated) {
+						p.Updated = prior.Updated
+					}
+				} else {
+					p.Updated = when
+				}
+			} else if digest != ([32]byte{}) {
+				p.Updated = when
+			}
+			continue
 		}
 		if p.Classification != nil || p.Reading != nil {
 			p.Updated = when
 		}
 	}
 	view.classified = matched > 0
+
+	state := &overlayState{
+		Generation:     base.generation,
+		Digest:         view.overlayDigest,
+		CatalogUpdated: view.catalogUpdated,
+	}
+	for i := range view.books {
+		p := &view.books[i].pub
+		digest := overlayBookDigest(p)
+		if digest == ([32]byte{}) && p.Updated.Equal(base.books[i].pub.Updated) {
+			continue
+		}
+		if state.Books == nil {
+			state.Books = make(map[string]overlayBookState)
+		}
+		state.Books[p.ID] = overlayBookState{Digest: digest, Updated: p.Updated}
+	}
+	if base.cache != nil && !reflect.DeepEqual(s.saved, state) {
+		if err := base.cache.saveOverlayState(state); err != nil {
+			if !s.metadataDeferred && out != nil {
+				fmt.Fprintln(out, "overlay metadata deferred")
+			}
+			s.metadataDeferred = true
+		} else {
+			if s.metadataDeferred && out != nil {
+				fmt.Fprintln(out, "overlay metadata recovered")
+			}
+			s.metadataDeferred = false
+			s.saved = state
+		}
+	}
+
 	if changed && s.table != nil {
 		fmt.Fprintf(out, "classifications: %d matched, %d unmatched rows, %d books with conflicts\n", matched, len(s.table.Rows)-matched, conflicts)
 	}
 	return &view
+}
+
+func overlayBookDigest(p *Publication) [32]byte {
+	if p.Classification == nil && p.Reading == nil {
+		return [32]byte{}
+	}
+	h := sha256.New()
+	enc := json.NewEncoder(h)
+	_ = enc.Encode(p.Classification)
+	_ = enc.Encode(p.Reading)
+	var digest [32]byte
+	copy(digest[:], h.Sum(nil))
+	return digest
 }
 
 // visibleClassificationDigest hashes the parsed classifications matched to

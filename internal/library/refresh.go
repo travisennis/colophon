@@ -112,7 +112,7 @@ func (v *Live) RunPrepared(ctx context.Context, prepared *Prepared, interval tim
 	// Only base snapshots participate in source reconciliation. The publisher
 	// can replace the view while a long verification is still in flight.
 	var base *Library
-	overlays := classifications{configFile: owner.config.configFile}
+	overlays := newClassifications(owner.config.configFile, owner.overlayBaseline)
 	publish := func(next *Library) {
 		base = next
 		v.current.Store(overlays.apply(base, v.Current(), out))

@@ -82,25 +82,26 @@ type Warning struct {
 
 // Library is an immutable snapshot of the EPUBs in one root directory.
 type Library struct {
-	root           *os.Root
-	rootPath       string
-	rootID         fileIdentityValue
-	books          []entry
-	byID           map[string]int
-	imageDigests   map[[32]byte]struct{}
-	incomplete     bool
-	warnings       []Warning
-	catalogUpdated time.Time
-	generation     int64
-	images         *imageCache
-	cache          *cacheStore
-	lock           *cacheLock
-	config         openConfig
-	sourceOpens    *atomic.Int64
-	readingShelves []Shelf
-	hasReading     bool
-	classified     bool
-	overlayDigest  [32]byte
+	root            *os.Root
+	rootPath        string
+	rootID          fileIdentityValue
+	books           []entry
+	byID            map[string]int
+	imageDigests    map[[32]byte]struct{}
+	incomplete      bool
+	warnings        []Warning
+	catalogUpdated  time.Time
+	generation      int64
+	images          *imageCache
+	cache           *cacheStore
+	lock            *cacheLock
+	config          openConfig
+	sourceOpens     *atomic.Int64
+	readingShelves  []Shelf
+	hasReading      bool
+	classified      bool
+	overlayDigest   [32]byte
+	overlayBaseline *overlayState
 }
 
 type entry struct {

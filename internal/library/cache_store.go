@@ -3,6 +3,8 @@ package library
 import (
 	"context"
 	"database/sql"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -552,6 +554,101 @@ func timeToSecNsec(t time.Time) (int64, int64) {
 
 func secNsecToTime(sec, nsec int64) time.Time {
 	return time.Unix(sec, nsec).UTC()
+}
+
+const (
+	overlayStateMetaKey = "overlay_state"
+	overlayStateVersion = 1
+)
+
+type overlayStateRecord struct {
+	Version            int                          `json:"version"`
+	Generation         int64                        `json:"generation"`
+	Digest             string                       `json:"digest"`
+	CatalogUpdatedSec  int64                        `json:"catalog_updated_sec"`
+	CatalogUpdatedNSec int64                        `json:"catalog_updated_nsec"`
+	Books              map[string]overlayBookRecord `json:"books,omitempty"`
+}
+
+type overlayBookRecord struct {
+	Digest      string `json:"digest"`
+	UpdatedSec  int64  `json:"updated_sec"`
+	UpdatedNSec int64  `json:"updated_nsec"`
+}
+
+func decodeOverlayDigest(value string) ([32]byte, bool) {
+	var digest [32]byte
+	b, err := hex.DecodeString(value)
+	if err != nil || len(b) != len(digest) {
+		return digest, false
+	}
+	copy(digest[:], b)
+	return digest, true
+}
+
+func (s *cacheStore) loadOverlayState() (*overlayState, error) {
+	var value string
+	err := s.db.QueryRow(`SELECT meta_value FROM cache_meta WHERE meta_key = ?`, overlayStateMetaKey).Scan(&value)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var record overlayStateRecord
+	if err := json.Unmarshal([]byte(value), &record); err != nil || record.Version != overlayStateVersion || record.Generation <= 0 {
+		return nil, nil
+	}
+	digest, ok := decodeOverlayDigest(record.Digest)
+	if !ok {
+		return nil, nil
+	}
+	state := &overlayState{
+		Generation:     record.Generation,
+		Digest:         digest,
+		CatalogUpdated: secNsecToTime(record.CatalogUpdatedSec, record.CatalogUpdatedNSec),
+	}
+	if len(record.Books) != 0 {
+		state.Books = make(map[string]overlayBookState, len(record.Books))
+		for id, book := range record.Books {
+			bookDigest, ok := decodeOverlayDigest(book.Digest)
+			if !ok {
+				return nil, nil
+			}
+			state.Books[id] = overlayBookState{Digest: bookDigest, Updated: secNsecToTime(book.UpdatedSec, book.UpdatedNSec)}
+		}
+	}
+	return state, nil
+}
+
+func (s *cacheStore) saveOverlayState(state *overlayState) error {
+	if state == nil {
+		return nil
+	}
+	record := overlayStateRecord{
+		Version:            overlayStateVersion,
+		Generation:         state.Generation,
+		Digest:             hex.EncodeToString(state.Digest[:]),
+		CatalogUpdatedSec:  state.CatalogUpdated.Unix(),
+		CatalogUpdatedNSec: int64(state.CatalogUpdated.Nanosecond()),
+	}
+	if len(state.Books) != 0 {
+		record.Books = make(map[string]overlayBookRecord, len(state.Books))
+		for id, book := range state.Books {
+			record.Books[id] = overlayBookRecord{
+				Digest:      hex.EncodeToString(book.Digest[:]),
+				UpdatedSec:  book.Updated.Unix(),
+				UpdatedNSec: int64(book.Updated.Nanosecond()),
+			}
+		}
+	}
+	data, err := json.Marshal(record)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`INSERT INTO cache_meta (meta_key, meta_value) VALUES (?, ?)
+		ON CONFLICT(meta_key) DO UPDATE SET meta_value = excluded.meta_value`, overlayStateMetaKey, string(data))
+	return err
 }
 
 func (s *cacheStore) loadCurrent() (*cachedGeneration, error) {
