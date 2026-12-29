@@ -102,6 +102,81 @@ func TestCoverPageDecoys(t *testing.T) {
 	}
 }
 
+func TestHTMLCoverFallbackSharedScanner(t *testing.T) {
+	tests := []struct {
+		name string
+		doc  string
+		want string
+	}{
+		{
+			name: "compact unquoted xlink href",
+			doc:  `<svg><image xlink:href=art.png/></svg>`,
+			want: "OEBPS/art.png",
+		},
+		{
+			name: "duplicate image href keeps first",
+			doc:  `<svg><image href=first.png href=second.png/></svg>`,
+			want: "OEBPS/first.png",
+		},
+		{
+			name: "CDATA decoy",
+			doc:  `<html><body><![CDATA[<img src="decoy.png">]]><img src=art.png></body></html>`,
+			want: "OEBPS/art.png",
+		},
+		{
+			name: "inert container decoy",
+			doc:  `<html><body><template><img src="decoy.png"></template><img src=art.png></body></html>`,
+			want: "OEBPS/art.png",
+		},
+		{
+			name: "unclosed declaration",
+			doc:  `<html><body><!DOCTYPE html`,
+		},
+		{
+			name: "unclosed declaration hides image",
+			doc:  `<html><body><!DOCTYPE <img src="art.png">`,
+		},
+		{
+			name: "unclosed processing instruction",
+			doc:  `<html><body><?xml version="1.0"`,
+		},
+		{
+			name: "unclosed CDATA",
+			doc:  `<html><body><![CDATA[<img src="decoy.png">`,
+		},
+		{
+			name: "unclosed image tag retains reference",
+			doc:  `<html><body><img src="art.png"`,
+			want: "OEBPS/art.png",
+		},
+	}
+	for _, tag := range []string{"textarea", "template", "noscript", "script", "style"} {
+		tests = append(tests, struct {
+			name string
+			doc  string
+			want string
+		}{
+			name: "inert " + tag + " decoy",
+			doc:  `<html><body><` + tag + `><img src="decoy.png"></` + tag + `><img src=art.png></body></html>`,
+			want: "OEBPS/art.png",
+		})
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := scanHTMLCoverImage([]byte(tt.doc), "OEBPS")
+			if tt.want == "" {
+				if ok {
+					t.Fatalf("scanHTMLCoverImage = %q, true; want no image", got)
+				}
+				return
+			}
+			if !ok || got != tt.want {
+				t.Fatalf("scanHTMLCoverImage = %q, %v; want %q", got, ok, tt.want)
+			}
+		})
+	}
+}
+
 func TestCoverPageImageHref(t *testing.T) {
 	tests := []struct {
 		name    string

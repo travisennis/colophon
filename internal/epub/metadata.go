@@ -354,143 +354,291 @@ func plainText(s string) string {
 func stripTags(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
-	for i := 0; i < len(s); {
-		if s[i] != '<' {
-			j := strings.IndexByte(s[i:], '<')
-			if j < 0 {
-				b.WriteString(s[i:])
-				break
-			}
-			b.WriteString(s[i : i+j])
-			i += j
-			continue
-		}
-
-		if strings.HasPrefix(s[i:], "<!--") {
-			i = skipComment(s, i+len("<!--"))
-			continue
-		}
-		if strings.HasPrefix(s[i:], "<![CDATA[") {
-			start := i + len("<![CDATA[")
-			end := strings.Index(s[start:], "]]>")
-			if end < 0 {
-				b.WriteString(s[start:])
-				break
-			}
-			b.WriteString(s[start : start+end])
-			i = start + end + len("]]>")
-			continue
-		}
-		if strings.HasPrefix(s[i:], "<!") || strings.HasPrefix(s[i:], "<?") {
-			next, ok := scanMarkupEnd(s, i+2)
-			if !ok {
-				// Preserve an unclosed declaration or processing instruction
-				// rather than dropping the remaining text.
-				b.WriteString(s[i:])
-				break
-			}
-			i = next
-			continue
-		}
-
-		nameStart := -1
-		closing := false
-		switch {
-		case strings.HasPrefix(s[i:], "</") && i+2 < len(s) && isASCIILetter(s[i+2]):
-			nameStart = i + 2
-			closing = true
-		case i+1 < len(s) && isASCIILetter(s[i+1]):
-			nameStart = i + 1
-		}
-		if nameStart < 0 {
-			b.WriteByte('<')
-			i++
-			continue
-		}
-
-		name, next, selfClosing, ok := scanTag(s, nameStart)
+	scanner := htmlScanner{s: s}
+	for {
+		tok, ok := scanner.next()
 		if !ok {
-			// Preserve an unclosed tag-like prefix rather than dropping the
-			// remaining text.
-			b.WriteString(s[i:])
 			break
 		}
-		i = next
-		if closing {
-			if isBlockTag(name) {
+		switch tok.kind {
+		case htmlTextToken:
+			b.WriteString(s[tok.start:tok.end])
+		case htmlCommentToken:
+			// Comments are dropped.
+		case htmlCDATAToken:
+			b.WriteString(s[tok.dataStart:tok.dataEnd])
+			if !tok.closed {
+				return b.String()
+			}
+		case htmlDeclarationToken:
+			if !tok.closed {
+				// Preserve an unclosed declaration or processing instruction
+				// rather than dropping the remaining text.
+				b.WriteString(s[tok.start:])
+				return b.String()
+			}
+		case htmlEndTagToken:
+			if !tok.closed {
+				// Preserve an unclosed tag-like prefix rather than dropping the
+				// remaining text.
+				b.WriteString(s[tok.start:])
+				return b.String()
+			}
+			if isBlockTag(tok.name) {
 				b.WriteByte(' ')
 			}
-			continue
-		}
-		if !selfClosing && (name == "script" || name == "style") {
-			i = skipRawElement(s, i, name)
-			continue
-		}
-		if isBlockTag(name) {
-			b.WriteByte(' ')
+		case htmlStartTagToken:
+			if !tok.closed {
+				// Preserve an unclosed tag-like prefix rather than dropping the
+				// remaining text.
+				b.WriteString(s[tok.start:])
+				return b.String()
+			}
+			if !tok.selfClosing && (tok.name == "script" || tok.name == "style") {
+				scanner.pos = skipRawElement(s, tok.end, tok.name)
+				continue
+			}
+			if isBlockTag(tok.name) {
+				b.WriteByte(' ')
+			}
 		}
 	}
 	return b.String()
 }
 
+// htmlTokenKind identifies a tolerant markup token. The tokenizer is shared by
+// plain-text extraction and the HTML cover-document fallback so both apply the
+// same comment, declaration, CDATA, and tag rules.
+type htmlTokenKind uint8
+
+const (
+	htmlTextToken htmlTokenKind = iota
+	htmlCommentToken
+	htmlCDATAToken
+	htmlDeclarationToken
+	htmlStartTagToken
+	htmlEndTagToken
+)
+
+// htmlToken is one source range and its decoded structural details. CDATA
+// tokens use dataStart/dataEnd for the payload; tag tokens carry the lowercase
+// name and, when requested, their attributes.
+type htmlToken struct {
+	kind        htmlTokenKind
+	start       int
+	end         int
+	dataStart   int
+	dataEnd     int
+	name        string
+	attrs       map[string]string
+	selfClosing bool
+	closed      bool
+}
+
+// htmlScanner walks a string as tolerant HTML-like markup. Unexpected or
+// incomplete markup is returned as tokens with closed=false so callers can
+// preserve plain text or reject malformed cover documents as appropriate.
+// looseEndTags treats any "</" prefix as markup even without a tag name; the
+// cover fallback keeps that behavior to avoid decoding markup inside a
+// malformed end-tag comment.
+type htmlScanner struct {
+	s            string
+	pos          int
+	wantAttrs    func(name string) bool
+	looseEndTags bool
+}
+
+func newHTMLScanner(s string, wantAttrs func(name string) bool, looseEndTags bool) htmlScanner {
+	return htmlScanner{s: s, wantAttrs: wantAttrs, looseEndTags: looseEndTags}
+}
+
+func (sc *htmlScanner) next() (htmlToken, bool) {
+	if sc.pos >= len(sc.s) {
+		return htmlToken{}, false
+	}
+	s := sc.s
+	start := sc.pos
+	if s[start] != '<' {
+		end := len(s)
+		if rel := strings.IndexByte(s[start:], '<'); rel >= 0 {
+			end = start + rel
+		}
+		sc.pos = end
+		return htmlToken{kind: htmlTextToken, start: start, end: end, closed: true}, true
+	}
+
+	switch {
+	case strings.HasPrefix(s[start:], "<!--"):
+		end := skipComment(s, start+len("<!--"))
+		sc.pos = end
+		return htmlToken{kind: htmlCommentToken, start: start, end: end, closed: true}, true
+	case strings.HasPrefix(s[start:], "<![CDATA["):
+		dataStart := start + len("<![CDATA[")
+		if rel := strings.Index(s[dataStart:], "]]>"); rel >= 0 {
+			dataEnd := dataStart + rel
+			end := dataEnd + len("]]>")
+			sc.pos = end
+			return htmlToken{
+				kind: htmlCDATAToken, start: start, end: end,
+				dataStart: dataStart, dataEnd: dataEnd, closed: true,
+			}, true
+		}
+		sc.pos = len(s)
+		return htmlToken{
+			kind: htmlCDATAToken, start: start, end: len(s),
+			dataStart: dataStart, dataEnd: len(s),
+		}, true
+	case strings.HasPrefix(s[start:], "<!") || strings.HasPrefix(s[start:], "<?"):
+		if end, ok := scanMarkupEnd(s, start+2); ok {
+			sc.pos = end
+			return htmlToken{kind: htmlDeclarationToken, start: start, end: end, closed: true}, true
+		}
+		sc.pos = len(s)
+		return htmlToken{kind: htmlDeclarationToken, start: start, end: len(s)}, true
+	case strings.HasPrefix(s[start:], "</"):
+		if sc.looseEndTags {
+			nameStart := start + 2
+			j := nameStart
+			for j < len(s) && isHTMLNameChar(s[j]) {
+				j++
+			}
+			if end, ok := scanMarkupEnd(s, start+2); ok {
+				sc.pos = end
+				return htmlToken{
+					kind: htmlEndTagToken, start: start, end: end,
+					name: strings.ToLower(s[nameStart:j]), closed: true,
+				}, true
+			}
+			sc.pos = len(s)
+			return htmlToken{
+				kind: htmlEndTagToken, start: start, end: len(s),
+				name: strings.ToLower(s[nameStart:j]),
+			}, true
+		}
+		if start+2 < len(s) && isASCIILetter(s[start+2]) {
+			tag := scanTag(s, start+2, nil)
+			sc.pos = tag.next
+			return htmlToken{
+				kind: htmlEndTagToken, start: start, end: tag.next,
+				name: tag.name, closed: tag.closed,
+			}, true
+		}
+	case start+1 < len(s) && isASCIILetter(s[start+1]):
+		tag := scanTag(s, start+1, sc.wantAttrs)
+		sc.pos = tag.next
+		return htmlToken{
+			kind: htmlStartTagToken, start: start, end: tag.next,
+			name: tag.name, attrs: tag.attrs,
+			selfClosing: tag.selfClosing, closed: tag.closed,
+		}, true
+	}
+	sc.pos = start + 1
+	return htmlToken{kind: htmlTextToken, start: start, end: start + 1, closed: true}, true
+}
+
+// htmlTag is the structural result of scanning a start or end tag.
+type htmlTag struct {
+	name        string
+	next        int
+	attrs       map[string]string
+	selfClosing bool
+	closed      bool
+}
+
 // scanTag scans a start or end tag whose name starts at start. It returns the
-// lowercase name, the index just past the closing '>', and whether the tag is
-// self-closing. Quoted attribute values may contain '>' or '<'.
-func scanTag(s string, start int) (name string, next int, selfClosing bool, ok bool) {
+// lowercase name, the index just past the closing '>', whether the tag is
+// self-closing, whether it was closed, and any requested attributes. Quoted
+// attribute values may contain '>' or '<'. The first occurrence of an
+// attribute wins, matching HTML parsing.
+func scanTag(s string, start int, wantAttrs func(name string) bool) htmlTag {
+	tag := htmlTag{next: len(s)}
 	i := start
 	for i < len(s) && !isTagNameTerminator(s[i]) {
 		i++
 	}
-	name = strings.ToLower(s[start:i])
+	tag.name = strings.ToLower(s[start:i])
+	var attrs map[string]string
+	if wantAttrs != nil && wantAttrs(tag.name) {
+		attrs = make(map[string]string)
+	}
 	for i < len(s) {
 		switch c := s[i]; {
 		case isHTMLSpace(c):
 			i++
 			continue
 		case c == '>':
-			return name, i + 1, false, true
+			tag.attrs = attrs
+			tag.next = i + 1
+			tag.closed = true
+			return tag
 		case c == '/':
 			if i+1 < len(s) && s[i+1] == '>' {
-				return name, i + 2, true, true
+				tag.attrs = attrs
+				tag.next = i + 2
+				tag.selfClosing = true
+				tag.closed = true
+				return tag
 			}
 			i++
 			continue
 		}
 
-		// Attribute name.
+		// Attribute name. A stray '=' has an empty name; consume its value
+		// without recording it so malformed markup cannot mask an unclosed
+		// quoted value later in the tag.
+		nameStart := i
 		for i < len(s) && !isHTMLSpace(s[i]) && s[i] != '=' && s[i] != '>' && s[i] != '/' {
 			i++
 		}
+		name := strings.ToLower(s[nameStart:i])
 		for i < len(s) && isHTMLSpace(s[i]) {
 			i++
 		}
-		if i >= len(s) || s[i] != '=' {
-			continue
-		}
-		i++
-		for i < len(s) && isHTMLSpace(s[i]) {
+		value := ""
+		if i < len(s) && s[i] == '=' {
 			i++
-		}
-		if i >= len(s) {
-			return name, 0, false, false
-		}
-		if quote := s[i]; quote == '"' || quote == '\'' {
-			i++
-			for i < len(s) && s[i] != quote {
+			for i < len(s) && isHTMLSpace(s[i]) {
 				i++
 			}
 			if i >= len(s) {
-				return name, 0, false, false
+				tag.attrs = attrs
+				if attrs != nil && name != "" {
+					setHTMLAttribute(attrs, name, value)
+				}
+				return tag
 			}
-			i++
-			continue
+			if quote := s[i]; quote == '"' || quote == '\'' {
+				i++
+				if end := strings.IndexByte(s[i:], quote); end >= 0 {
+					value = s[i : i+end]
+					i += end + 1
+				} else {
+					if attrs != nil && name != "" {
+						setHTMLAttribute(attrs, name, s[i:])
+					}
+					tag.attrs = attrs
+					return tag
+				}
+			} else {
+				valueStart := i
+				for i < len(s) && !isHTMLSpace(s[i]) && s[i] != '>' {
+					i++
+				}
+				value = s[valueStart:i]
+			}
 		}
-		// Unquoted attribute value.
-		for i < len(s) && !isHTMLSpace(s[i]) && s[i] != '>' {
-			i++
+		if attrs != nil && name != "" {
+			setHTMLAttribute(attrs, name, value)
 		}
 	}
-	return name, 0, false, false
+	tag.attrs = attrs
+	return tag
+}
+
+func setHTMLAttribute(attrs map[string]string, name, value string) {
+	if _, exists := attrs[name]; !exists {
+		attrs[name] = html.UnescapeString(value)
+	}
 }
 
 // skipRawElement skips the raw text of a script or style element through its
@@ -574,6 +722,10 @@ func isHTMLSpace(b byte) bool {
 
 func isASCIILetter(b byte) bool {
 	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
+}
+
+func isHTMLNameChar(b byte) bool {
+	return isASCIILetter(b) || ('0' <= b && b <= '9') || b == '-' || b == ':' || b == '_'
 }
 
 func isBlockTag(name string) bool {
