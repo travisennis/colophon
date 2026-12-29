@@ -93,7 +93,7 @@ func (h *handler) handleDownload(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", attachmentDisposition(src.Name))
 	// Omit Last-Modified so HTTP date validators cannot authorize a stale 304
 	// or 206 after a same-second replacement; src.ETag is the strong validator.
-	http.ServeContent(w, r, src.Name, time.Time{}, src.File)
+	serveConditionalContent(w, r, src.Name, time.Time{}, src.File, src.ETag)
 }
 
 // attachmentDisposition builds a safe Content-Disposition header with an
@@ -150,6 +150,6 @@ func imageHandler(kind library.ImageKind) func(*handler, http.ResponseWriter, *h
 		w.Header().Set("Content-Type", "image/jpeg")
 		w.Header().Set("Cache-Control", "private, no-cache")
 		w.Header().Set("ETag", tag)
-		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
+		serveConditionalContent(w, r, "", time.Time{}, bytes.NewReader(data), tag)
 	}
 }
