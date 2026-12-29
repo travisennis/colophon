@@ -48,6 +48,25 @@ type classifications struct {
 	lastError        string
 	baseline, saved  *overlayState
 	metadataDeferred bool
+	applied          *appliedOverlay
+}
+
+// appliedOverlay records the sources and visible projection of the last slow
+// apply so an unchanged rescan can reuse its book slice and overlay fields.
+type appliedOverlay struct {
+	generation         int64
+	baseCatalogUpdated time.Time
+	table              *bookagent.Table
+	readingCfg         config.Reading
+	readingRecords     *bookagent.Records
+	readingProjected   *readingProjection
+	bookCount          int
+	catalogUpdated     time.Time
+	overlayDigest      [32]byte
+	readingShelves     []Shelf
+	hasReading         bool
+	classified         bool
+	pendingState       *overlayState
 }
 
 func newClassifications(configFile string, baseline *overlayState) classifications {
@@ -139,6 +158,9 @@ func (s *classifications) refresh(cfg config.Config, initial bool) error {
 func (s *classifications) apply(base, previous *Library, out io.Writer) *Library {
 	if base == nil || s.configFile == "" {
 		return base
+	}
+	if view := s.reuse(base, previous, out); view != nil {
+		return view
 	}
 	view := *base
 	view.books = slices.Clone(base.books)
@@ -242,25 +264,89 @@ func (s *classifications) apply(base, previous *Library, out io.Writer) *Library
 		}
 		state.Books[p.ID] = overlayBookState{Digest: digest, Updated: p.Updated}
 	}
-	if base.cache != nil && !reflect.DeepEqual(s.saved, state) {
-		if err := base.cache.saveOverlayState(state); err != nil {
-			if !s.metadataDeferred && out != nil {
-				fmt.Fprintln(out, "overlay metadata deferred")
-			}
-			s.metadataDeferred = true
-		} else {
-			if s.metadataDeferred && out != nil {
-				fmt.Fprintln(out, "overlay metadata recovered")
-			}
-			s.metadataDeferred = false
+	persisted := true
+	if base.cache != nil {
+		if reflect.DeepEqual(s.saved, state) {
 			s.saved = state
+		} else {
+			persisted = s.persistOverlayState(base, state, out)
 		}
+	}
+	s.applied = &appliedOverlay{
+		generation:         base.generation,
+		baseCatalogUpdated: base.catalogUpdated,
+		table:              s.table,
+		readingCfg:         s.reading.cfg,
+		readingRecords:     s.reading.records,
+		readingProjected:   s.reading.projected,
+		bookCount:          len(base.books),
+		catalogUpdated:     view.catalogUpdated,
+		overlayDigest:      view.overlayDigest,
+		readingShelves:     slices.Clone(view.readingShelves),
+		hasReading:         view.hasReading,
+		classified:         view.classified,
+	}
+	if !persisted {
+		s.applied.pendingState = state
 	}
 
 	if changed && s.table != nil {
 		fmt.Fprintf(out, "classifications: %d matched, %d unmatched rows, %d books with conflicts\n", matched, len(s.table.Rows)-matched, conflicts)
 	}
 	return &view
+}
+
+// reuse returns a new snapshot wrapper around the previous overlay projection
+// when neither the committed EPUB generation nor the accepted overlay sources
+// or view-visible projection have changed. This preserves watchers seeing a
+// publication for each completed scan while avoiding book cloning, digesting,
+// reading projection work, and per-book overlay comparisons.
+func (s *classifications) reuse(base, previous *Library, out io.Writer) *Library {
+	a := s.applied
+	if a == nil || previous == nil || base.generation != a.generation || previous.generation != a.generation {
+		return nil
+	}
+	if !base.catalogUpdated.Equal(a.baseCatalogUpdated) || len(base.books) != a.bookCount || len(previous.books) != a.bookCount {
+		return nil
+	}
+	if s.table != a.table || s.reading.cfg != a.readingCfg || s.reading.records != a.readingRecords || s.reading.projected != a.readingProjected {
+		return nil
+	}
+	if previous.overlayDigest != a.overlayDigest || previous.hasReading != a.hasReading || previous.classified != a.classified || !previous.catalogUpdated.Equal(a.catalogUpdated) {
+		return nil
+	}
+	if !slices.Equal(previous.readingShelves, a.readingShelves) {
+		return nil
+	}
+	if a.pendingState != nil && base.cache != nil {
+		if s.persistOverlayState(base, a.pendingState, out) {
+			a.pendingState = nil
+		}
+	}
+	view := *base
+	view.books = previous.books
+	view.overlayDigest = previous.overlayDigest
+	view.readingShelves = previous.readingShelves
+	view.hasReading = previous.hasReading
+	view.classified = previous.classified
+	view.catalogUpdated = previous.catalogUpdated
+	return &view
+}
+
+func (s *classifications) persistOverlayState(base *Library, state *overlayState, out io.Writer) bool {
+	if err := base.cache.saveOverlayState(state); err != nil {
+		if !s.metadataDeferred && out != nil {
+			fmt.Fprintln(out, "overlay metadata deferred")
+		}
+		s.metadataDeferred = true
+		return false
+	}
+	if s.metadataDeferred && out != nil {
+		fmt.Fprintln(out, "overlay metadata recovered")
+	}
+	s.metadataDeferred = false
+	s.saved = state
+	return true
 }
 
 func overlayBookDigest(p *Publication) [32]byte {
