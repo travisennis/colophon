@@ -132,11 +132,84 @@ func TestNormalizeText(t *testing.T) {
 		"ﬁre":                   "fire",
 		"ＦＯＯ":                   "foo",
 		"  Multiple   Spaces\n": "multiple spaces",
+		"ſong":                  "song",
+		"Ƿord":                  "word",
+		"Ƶebra":                 "zebra",
+		"Ɓook":                  "book",
+		"Ƈat":                   "cat",
+		"Ƙing":                  "king",
+		"ŉ":                     "n",
+		"Ŀ":                     "l",
+		"Ǯ":                     "z",
+		"ƕ":                     "h",
 		"Pride & Prejudice":     "pride & prejudice",
 	}
 	for input, want := range tests {
 		if got := library.NormalizeText(input); got != want {
 			t.Errorf("NormalizeText(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
+
+func TestNormalizeTextRestoresExtendedLatinFoldMappings(t *testing.T) {
+	// Every entry from the v0.0.2 accentFold table must retain its folded
+	// result alongside the newer NFKD path.
+	legacy := map[string]string{
+		"a":  "ÀÁÂÃÄÅàáâãäåĀāĂăĄąǍǎǞǟǠǡǺǻȀȁȂȃ",
+		"ae": "ÆæǢǣǼǽ",
+		"b":  "ƁƀƂƃ",
+		"c":  "ÇçĆćĈĉĊċČčƇƈ",
+		"d":  "ÐðĎďĐđƉƊƋƌ",
+		"dz": "Ǳǲǳ",
+		"e":  "ÈÉÊËèéêëĒēĔĕĖėĘęĚěƎƏƐǝȄȅȆȇ",
+		"f":  "Ƒƒ",
+		"g":  "ĜĝĞğĠġĢģƓƔǤǥǦǧǴǵ",
+		"h":  "ĤĥĦħǶ",
+		"i":  "ÌÍÎÏìíîïĨĩĪīĬĭĮįİıƖƗǏǐȈȉȊȋ",
+		"ij": "Ĳĳ",
+		"j":  "Ĵĵǰ",
+		"k":  "ĶķĸƘƙǨǩ",
+		"l":  "ĹĺĻļĽľĿŀŁłƚƛ",
+		"m":  "Ɯ",
+		"n":  "ÑñŃńŅņŇňŉŊŋƝƞǸǹ",
+		"o":  "ÒÓÔÕÖØòóôõöøŌōŎŏŐőƠơƟƢƣǑǒǪǫǬǭǾǿȌȍȎȏ",
+		"oe": "Œœ",
+		"p":  "Ƥƥ",
+		"r":  "ŔŕŖŗŘřƦȐȑȒȓ",
+		"s":  "ŚśŜŝŞşŠšſƧƨƩƪȘș",
+		"t":  "ŢţŤťŦŧƫƬƭƮȚț",
+		"th": "Þþ",
+		"u":  "ÙÚÛÜùúûüŨũŪūŬŭŮůŰűŲųƯưƱǓǔǕǖǗǘǙǚǛǜȔȕȖȗ",
+		"v":  "Ʋ",
+		"w":  "ŴŵǷ",
+		"y":  "ÝýÿŶŷŸƳƴ",
+		"z":  "ŹźŻżŽžƵƶƷƸƹƺǮǯ",
+		"ss": "ß",
+	}
+	for want, runes := range legacy {
+		for _, r := range runes {
+			if got := library.NormalizeText(string(r)); got != want {
+				t.Errorf("NormalizeText(%q [U+%04X]) = %q, want %q", r, r, got, want)
+			}
+		}
+	}
+}
+
+func TestBrowseMatchesFoldedExtendedLatinTitles(t *testing.T) {
+	dir := t.TempDir()
+	writeBook(t, dir, "1.epub", epubtest.Book{Title: "Ɓold Ƈat Ƙing ſong Ƿord Ƶebra"})
+	lib := openLibrary(t, dir)
+	books := lib.List()
+	if len(books) != 1 {
+		t.Fatalf("books = %d", len(books))
+	}
+	if got := books[0].Search.Titles; len(got) != 1 || got[0] != "bold cat king song word zebra" {
+		t.Fatalf("search titles = %q", got)
+	}
+	for _, query := range []string{"bold", "cat", "king", "song", "word", "zebra", "c", "k", "s", "w", "z"} {
+		page, err := lib.Browse(library.Query{Shelf: library.Books, Text: query, Page: 1, Limit: 10})
+		if err != nil || page.Total != 1 || len(page.Books) != 1 {
+			t.Errorf("Browse(Text=%q) = total %d, books %d, err %v", query, page.Total, len(page.Books), err)
 		}
 	}
 }

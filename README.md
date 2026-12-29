@@ -220,7 +220,7 @@ Normalized, case-folded, accent-insensitive search inputs over titles, people, s
 
 A broken sibling produces a warning and is skipped without affecting valid books. Downloads reopen the file through the library root and verify that it is still the same regular file with the same size, modification time and change time (falling back to a streaming SHA-256 check where change time is unavailable or falls on a whole second). Missing files, symlinks and detected changes return 503 before conditional, HEAD, range and ordinary downloads. This check depends on filesystem timestamp precision. It cannot prevent edits during an active transfer. A changed, unreadable file keeps its cached metadata marked stale rather than serving changed bytes under old metadata.
 
-Date parsing accepts ISO-style year, year-month, year-month-day and RFC 3339 timestamps; unrecognized values are preserved with a warning. Markup in descriptions is reduced to plain text, and accent folding covers common Latin characters and ligatures.
+Date parsing accepts ISO-style year, year-month, year-month-day and RFC 3339 timestamps; unrecognized values are preserved with a warning. Markup in descriptions is reduced to plain text, and accent folding covers common and extended Latin characters and ligatures.
 
 ## Install on a Linux server
 

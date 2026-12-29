@@ -24,12 +24,13 @@ type SearchInputs struct {
 
 // NormalizeText folds text for substring matching and sort keys: NFKD
 // compatibility normalization and full Unicode case folding are followed by
-// stripping combining marks and collapsing whitespace. A small transliteration
-// set handles Latin letters that NFKD does not decompose.
+// stripping combining marks and collapsing whitespace. The transliteration
+// table restores extended Latin letters that NFKD does not fold to ASCII.
 func NormalizeText(s string) string {
 	if s == "" {
 		return ""
 	}
+	s = compatibilityFold.Replace(s)
 	folded := norm.NFKD.String(textFold.String(s))
 	var b strings.Builder
 	b.Grow(len(folded))
@@ -147,19 +148,39 @@ func buildSearchInputs(pub *Publication) SearchInputs {
 	return out
 }
 
-// transliterations covers common Latin letters that NFKD does not
-// decompose. Full case folding already maps sharp-s and final sigma.
+// compatibilityFold preserves historical accentFold mappings for characters
+// whose NFKD compatibility decomposition differs: ŉ decomposes to ʼn and
+// Ŀ/ŀ decompose to l·, while accentFold folded each to a single ASCII letter.
+var compatibilityFold = strings.NewReplacer("ŉ", "n", "Ŀ", "l", "ŀ", "l")
+
+// transliterations covers extended Latin letters that NFKD does not decompose
+// to ASCII. Keys are full case-folded lowercase forms; NFKD and case folding
+// already handle accented letters, ligatures with compatibility mappings,
+// sharp-s, final sigma, and long s.
 var transliterations = map[rune]string{
-	'æ': "ae", 'ǣ': "ae", 'ǽ': "ae",
+	'æ': "ae",
 	'œ': "oe",
-	'ø': "o", 'ǿ': "o",
-	'ł': "l",
-	'đ': "d", 'ð': "d",
-	'ħ': "h",
-	'ı': "i",
-	'ĸ': "k",
-	'ŋ': "n",
-	'ŧ': "t",
-	'þ': "th",
+	'ɓ': "b", 'ƀ': "b", 'ƃ': "b",
+	'ƈ': "c",
+	'ɖ': "d", 'ɗ': "d", 'ƌ': "d", 'đ': "d", 'ð': "d",
 	'ə': "e", 'ɛ': "e", 'ǝ': "e",
+	'ƒ': "f",
+	'ɠ': "g", 'ɣ': "g", 'ǥ': "g",
+	'ƕ': "h", 'ħ': "h",
+	'ɩ': "i", 'ɨ': "i", 'ı': "i",
+	'ƙ': "k", 'ĸ': "k",
+	'ƚ': "l", 'ƛ': "l", 'ł': "l",
+	'ɯ': "m",
+	'ɲ': "n", 'ƞ': "n", 'ŋ': "n",
+	'ɵ': "o", 'ƣ': "o", 'ø': "o",
+	'ƥ': "p",
+	'ʀ': "r",
+	'ƨ': "s", 'ʃ': "s", 'ƪ': "s",
+	'ƫ': "t", 'ƭ': "t", 'ʈ': "t", 'ŧ': "t",
+	'þ': "th",
+	'ʊ': "u",
+	'ʋ': "v",
+	'ƿ': "w",
+	'ƴ': "y",
+	'ƶ': "z", 'ʒ': "z", 'ƹ': "z", 'ƺ': "z",
 }
